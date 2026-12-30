@@ -65,7 +65,8 @@ Future<void> _bitsin(WidgetTester t) async {
 
 void main() {
   final now = DateTime(2026, 11, 19, 17, 0);
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() =>
+      SharedPreferences.setMockInitialValues({'ses_yontemi_v1': 'mikrofon'}));
 
   test('cümleye uyan aday seçilir, düzeltme iki kezde öğrenilir', () {
     final s = KonusmaSozlugu.metinlerden(['Konfetici Nuri 500 lira'], {});
@@ -134,6 +135,37 @@ void main() {
     }
     expect(sonuc, 'deneme 120.018 TL');
     await _bitsin(t);
+  });
+
+  testWidgets('klavye mikrofonu: ilk açılışta gelir, sayı düzelir', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await _ac(t);
+    expect(cagrilar.where((c) => c.method == 'listen'), isEmpty);
+    await t.enterText(find.byType(TextField), 'Deneme 120.000 18 TL');
+    await t.pump();
+    expect(find.text('Kaydedilecek: Deneme 120.018 TL'), findsOneWidget);
+    await _bitsin(t);
+    expect(sonuc, null); // yazarken kendiliğinden kapanmaz
+    await t.tap(find.text('Kaydet'));
+    await _bitsin(t);
+    expect(sonuc, 'Deneme 120.018 TL');
+  });
+
+  testWidgets('klavyeden uygulama mikrofonuna geçilir ve hatırlanır', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await _ac(t);
+    await t.tap(find.text('Uygulamanın mikrofonunu kullan'));
+    for (int i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    expect(cagrilar.where((c) => c.method == 'listen'), isNotEmpty);
+    await _gonder(t, 'notifyStatus', 'listening');
+    await _soyle(t, ['ekmek al'], son: true);
+    await t.tap(find.text('Bitti'));
+    await _bitsin(t);
+    expect(sonuc, 'ekmek al');
+    final p = await SharedPreferences.getInstance();
+    expect(p.getString('ses_yontemi_v1'), 'mikrofon');
   });
 
   testWidgets('yazıya dokununca düzeltilir', (t) async {

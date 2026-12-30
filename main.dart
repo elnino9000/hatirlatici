@@ -3755,6 +3755,9 @@ class _SesPenceresiState extends State<SesPenceresi> {
   bool _bitiriliyor = false;
   Timer? _sus; // sessizlik sayacı
   bool _duzenliyor = false;
+  bool _klavye = false; // klavyenin kendi mikrofonuyla yazma
+  bool _hazir = false;
+  static const _kYontem = 'ses_yontemi_v1';
   bool _dilDenendi = false;
   String _duzeltmeOncesi = '';
   String _secenekBasi = '';
@@ -3765,7 +3768,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _basla());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _yontemOku());
   }
 
   @override
@@ -3869,12 +3872,61 @@ class _SesPenceresiState extends State<SesPenceresi> {
     });
   }
 
+  // Klavyenin mikrofonu (SwiftKey, Gboard...) uygulamanınkinden iyi olabilir:
+  // hangisi seçildiyse sonraki açılışta da o gelir.
+  Future<void> _yontemOku() async {
+    var klavye = true;
+    try {
+      final p = await SharedPreferences.getInstance();
+      klavye = (p.getString(_kYontem) ?? 'klavye') == 'klavye';
+    } catch (_) {}
+    if (!mounted || _kapandi) return;
+    _yontemUygula(klavye);
+  }
+
+  void _yontemUygula(bool klavye) {
+    _sus?.cancel();
+    if (klavye) {
+      try {
+        _sp.cancel();
+      } catch (_) {}
+      _duzeltmeOncesi = '';
+      _c.text = _yazi.trim();
+      _c.selection = TextSelection.collapsed(offset: _c.text.length);
+      setState(() {
+        _hazir = true;
+        _klavye = true;
+        _duzenliyor = true;
+        _hata = false;
+        _secenekler = [];
+        _mesaj = 'Klavyendeki mikrofona dokun ve konuş';
+      });
+    } else {
+      setState(() {
+        _hazir = true;
+        _klavye = false;
+        _duzenliyor = false;
+      });
+      _basla();
+    }
+  }
+
+  Future<void> _yontemDegistir(bool klavye) async {
+    if (_kapandi || _bitiriliyor) return;
+    HapticFeedback.selectionClick();
+    _yontemUygula(klavye);
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString(_kYontem, klavye ? 'klavye' : 'mikrofon');
+    } catch (_) {}
+  }
+
   void _duzeltmeyiKaydet() {
     final yeni = _c.text.trim();
     if (yeni.isEmpty) return;
-    if (_soz.ogren(_duzeltmeOncesi, yeni)) _soz.kaydet();
+    if (!_klavye && _soz.ogren(_duzeltmeOncesi, yeni)) _soz.kaydet();
     _kapandi = true;
-    Navigator.of(context).pop(yeni);
+    Navigator.of(context).pop(sayiDuzelt(yeni));
   }
 
   // Kesin sonuçtaki adaylardan en uygununu al, diğerlerini seçenek göster
@@ -4088,7 +4140,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!_duzenliyor) SizedBox(
+            if (_hazir && !_duzenliyor) SizedBox(
               height: 170,
               child: Center(
                 child: AnimatedContainer(
@@ -4123,8 +4175,12 @@ class _SesPenceresiState extends State<SesPenceresi> {
                   ? TextField(
                       controller: _c,
                       autofocus: true,
-                      minLines: 1,
+                      minLines: _klavye ? 2 : 1,
                       maxLines: 5,
+                      keyboardType: TextInputType.text,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _duzeltmeyiKaydet(),
+                      onChanged: (_) => setState(() {}),
                       textCapitalization: TextCapitalization.sentences,
                       style: const TextStyle(
                           fontSize: 20, fontWeight: FontWeight.w600),
@@ -4140,6 +4196,30 @@ class _SesPenceresiState extends State<SesPenceresi> {
                       ),
                     ),
             ),
+            if (_duzenliyor && sayiDuzelt(_c.text.trim()) != _c.text.trim())
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('Kaydedilecek: ${sayiDuzelt(_c.text.trim())}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: kYesil,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700)),
+              ),
+            if (_hazir)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextButton.icon(
+                  icon: Icon(_klavye ? Icons.mic : Icons.keyboard_voice_outlined,
+                      size: 20),
+                  label: Text(
+                      _klavye
+                          ? 'Uygulamanın mikrofonunu kullan'
+                          : 'Klavyenin mikrofonunu kullan',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  onPressed: () => _yontemDegistir(!_klavye),
+                ),
+              ),
             if (_secenekler.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text('Yoksa bunu mu dedin?',
