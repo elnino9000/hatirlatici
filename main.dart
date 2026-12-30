@@ -1281,7 +1281,7 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
       cand = cand.add(const Duration(hours: 12));
     } else if (gunFarki(date, now) == 0 && period == 'gece' && hh < 6) {
       cand = DateTime(cand.year, cand.month, cand.day + 1, hh, mm);
-    } else if (wday != null && !haftaya) {
+    } else if (wday != null && !haftaya && dayD == null) {
       cand = DateTime(cand.year, cand.month, cand.day + 7, hh, mm);
     } else if (dayD != null && dayM == null && ayKay == null) {
       final dd = DateTime(cand.year, cand.month + 1, cand.day, hh, mm);
@@ -1670,7 +1670,7 @@ const Set<String> _yazilanlar = {
 
 /// Cümle sonundaki "yaz / ekle" komutunu ayırır: "maliyeye gidilecek yaz".
 /// Yazmak işin kendisiyse dokunmaz: "Ahmet'e yaz", "masrafı yaz", "rapor yaz".
-String _sondakiYaz(String ham) {
+String _sondakiYaz(String ham, DateTime now) {
   _sonYazVar = false;
   final low = trLower(ham);
   if (low.length != ham.length) return ham;
@@ -1684,8 +1684,15 @@ String _sondakiYaz(String ham) {
   final eylem = RegExp(r'(acak|ecek|acağız|eceğiz|acağım|eceğim|ması lazım|lazım|gerek|var|yok)$').hasMatch(son) ||
       const {'al', 'git', 'ara', 'öde', 'ver', 'yap', 'gönder', 'getir', 'götür', 'iç', 'say', 'bak', 'sor', 'hazırla', 'yıka', 'topla'}
           .contains(son);
-  // yönelme / belirtme ekli son söz: yazmanın nesnesi
-  if (!eylem && !RegExp(r'\d').hasMatch(son) && RegExp(r'[aeıiuü]$').hasMatch(son)) {
+  // Son söz zamanın parçasıysa ("... 13.00'te yaz") yaz komuttur
+  final kalan = _kelimeler(parseTr(on, now, komut: true).title);
+  final sonSoz = _kelimeler(on);
+  final zamanSonda = sonSoz.isEmpty || kalan.isEmpty || kalan.last != sonSoz.last;
+  // "doktor randevusu", "yumurta": yalın ad. "masrafı", "Ahmet'e": yazmanın nesnesi
+  final yalin = RegExp(r'[aeıiuü]s[ıiuü]$').hasMatch(son) ||
+      _konuDizini.any((k) => k.value.any((x) => x.length == 1 && x.first == son));
+  if (!eylem && !zamanSonda && !yalin && !RegExp(r'\d').hasMatch(son) &&
+      RegExp(r'[aeıiuü]$').hasMatch(son)) {
     return ham;
   }
   _sonYazVar = true;
@@ -1706,7 +1713,7 @@ bool gecmisMi(String metin) {
 }
 
 Niyet niyetBul(String ham, DateTime now) {
-  ham = _sondakiYaz(ham.trim());
+  ham = _sondakiYaz(ham.trim(), now);
   final sonYaz = _sonYazVar;
   final low = trLower(ham);
   final not = sonYaz || _notNiyeti.hasMatch(low);
@@ -1806,9 +1813,8 @@ String sayiDuzelt(String t) {
 }
 
 bool _isVar(String parca, DateTime now) {
-  final low = trLower(parca);
-  final t = _sil(_sil(parca, _notNiyeti), _hatNiyeti);
-  if (t.isEmpty || RegExp(r'^(?:yaz|ekle|not|kaydet)$').hasMatch(low.trim())) return false;
+  final t = _sil(_sil(_sondakiYaz(parca.trim(), now), _notNiyeti), _hatNiyeti);
+  if (t.isEmpty || RegExp(r'^(?:yaz|ekle|not|kaydet)$').hasMatch(trLower(t))) return false;
   return parseTr(t, now, komut: true).title != 'Hatırlatıcı';
 }
 
@@ -1852,7 +1858,7 @@ List<Girdi> girdiCoz(String raw, DateTime now) {
       gruplar.add(cur);
       cur = sg;
     } else {
-      final bag = RegExp(r'^[,;.!?]+$').hasMatch(ay) ? ', ' : ' $ay ';
+      final bag = RegExp(r'^[,;.!?]+$').hasMatch(ay) ? '$ay ' : ' $ay ';
       cur = '$cur$bag$sg';
     }
   }
@@ -1874,6 +1880,10 @@ List<Girdi> girdiCoz(String raw, DateTime now) {
           return Girdi(nv.metin, trBuyuk(nv.metin), null, 1);
         }
         var baslik = p.title;
+        // Saat söylendi ama geçmişte kaldı ("bu akşam 9'da", saat 23.30): sor
+        if (p.kesin && p.when == null && nv.tur == 0 && baslik != 'Hatırlatıcı') {
+          return Girdi(nv.metin, baslik, null, 2);
+        }
         if (baslik == 'Hatırlatıcı') {
           // içerik söylenmedi: "alarm kur" ise Alarm, değilse boş bırak (sorulur)
           baslik = trLower(g).contains('alarm') ? 'Alarm' : '';
