@@ -126,6 +126,34 @@ void main() {
     ['iki yüz elli lira fatura', ''],
     ['arabayı servise götür', ''],
     ['yarın toptancı mal getirecek', ''],
+    // ---- denetimde bulunan hatalar
+    ['2 saat 30 dakika sonra ütüyü kapat', 'ALARM[11-19 19:30] "Ütüyü kapat"'],
+    ['bir saat on beş dakika sonra fırını kapat', 'ALARM[11-19 18:15] "Fırını kapat"'],
+    ['1,5 saat sonra çamaşırı çıkar', 'ALARM[11-19 18:30] "Çamaşırı çıkar"'],
+    ['1.5 saat sonra çamaşırı çıkar', 'ALARM[11-19 18:30] "Çamaşırı çıkar"'],
+    ['bir buçuk saat sonra çamaşırı çıkar', 'ALARM[11-19 18:30] "Çamaşırı çıkar"'],
+    ['120 dakika sonra fırını kapat', 'ALARM[11-19 19:00] "Fırını kapat"'],
+    ['doksan dakika sonra fırını kapat', 'ALARM[11-19 18:30] "Fırını kapat"'],
+    ['yarın bir doktora git', 'ALARM[11-20 09:00] "Bir doktora git" kat=Sağlık'],
+    ['yarın iki ekmek al', 'ALARM[11-20 09:00] "İki ekmek al" kat=Alışveriş'],
+    ['yarın bira al', 'ALARM[11-20 09:00] "Bira al"'],
+    ['yarın biri gelecek hatırlat', 'ALARM[11-20 09:00] "Biri gelecek"'],
+    ['yarın 9 toplantı', 'ALARM[11-20 09:00] "Toplantı" kat=Randevu'],
+    ['yarın 10 bankaya git', 'ALARM[11-20 10:00] "Bankaya git"'],
+    ['akşam 8 ilaç al hatırlat', 'ALARM[11-19 20:00] "İlaç al" kat=Sağlık'],
+    ["akşam 12'de kapıyı kilitle hatırlat", 'ALARM[11-20 00:00] "Kapıyı kilitle"'],
+    ["yarın gece 12'de ilaç hatırlat", 'ALARM[11-21 00:00] "İlaç" kat=Sağlık'],
+    ['gece yarısı ilaç hatırlat', 'ALARM[11-20 00:00] "İlaç" kat=Sağlık'],
+    ['bire on var toplantı hatırlat', 'ALARM[11-20 12:50] "Toplantı" kat=Randevu'],
+    ["yarın 9'da 5kg un al hatırlat", 'ALARM[11-20 09:00] "5kg un al"'],
+    ["yarın 9'da çadırı kur", 'ALARM[11-20 09:00] "Çadırı kur"'],
+    ["yarın 9'da çantayı arabaya koy hatırlat", 'ALARM[11-20 09:00] "Çantayı arabaya koy" kat=Araç'],
+    ['fatura 1.250,50 TL', 'NOT[-] "Fatura 1.250,50 TL" kat=Gider tutar=1.250,50 ₺'],
+    ["haftaya salı 9'da bankaya git ve 11'de markete uğra",
+      'ALARM[11-24 09:00] "Bankaya git"  ;;  ALARM[11-24 11:00] "Markete uğra" kat=Alışveriş'],
+    ["20 Aralık 9'da bankaya git ve 11'de markete uğra",
+      'ALARM[12-20 09:00] "Bankaya git"  ;;  ALARM[12-20 11:00] "Markete uğra" kat=Alışveriş'],
+    ['bir ay sonra sigorta yenile hatırlat', 'ALARM[12-19 09:00] "Sigorta yenile" kat=Araç'],
   ];
 
   test('dil çözümleme', () {
@@ -143,5 +171,12 @@ void main() {
     // ignore: avoid_print
     print('TOPLAM_HATA=$hata');
     expect(hata, 0);
+  });
+
+  test('ay sonu ve bozuk girdi', () {
+    final p = parseTr('bir ay sonra kira', DateTime(2026, 12, 30, 12, 0));
+    expect(p.when, DateTime(2027, 1, 30, 9, 0));
+    expect(girdiCoz(' , ', now).length, 1);
+    expect(notTemizle('Not defteri al'), 'Not defteri al');
   });
 }

@@ -4,6 +4,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,6 +19,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.50.1'
       - name: Sabit imza anahtari
         run: |
           mkdir -p ~/.android
@@ -32,7 +36,7 @@ jobs:
           m = mp.read_text(encoding='utf-8')
           names = ['POST_NOTIFICATIONS','SCHEDULE_EXACT_ALARM','USE_EXACT_ALARM','RECEIVE_BOOT_COMPLETED','VIBRATE','USE_FULL_SCREEN_INTENT','WAKE_LOCK','RECORD_AUDIO','INTERNET','FOREGROUND_SERVICE','FOREGROUND_SERVICE_MEDIA_PLAYBACK']
           perms = ''.join('    <uses-permission android:name="android.permission.%s"/>\n' % p for p in names)
-          q = '<intent><action android:name="android.speech.RecognitionService"/></intent>\n        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>\n    '
+          q = '<intent><action android:name="android.speech.RecognitionService"/></intent>\n    '
           if '</queries>' in m:
               m = m.replace('</queries>', '    ' + q + '</queries>', 1)
           else:
@@ -105,6 +109,7 @@ jobs:
           name: hatirlatici-apk
           path: build/app/outputs/flutter-apk/app-release.apk
       - name: Son surum olarak yayinla
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

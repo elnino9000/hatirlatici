@@ -13,6 +13,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Son uygulamalar listesinden açılınca eski widget isteği tekrar gelir: yok say
+        val eski = savedInstanceState != null ||
+            ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (eski) return
         if (intent?.action == "com.hatirlatici.SESLI") {
             bekliyor = true
             setIntent(Intent(Intent.ACTION_MAIN))

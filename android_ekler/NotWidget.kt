@@ -9,7 +9,6 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.RemoteViews
 import org.json.JSONArray
-import org.json.JSONObject
 
 object NotVeri {
     private const val DOSYA = "FlutterSharedPreferences"
@@ -24,7 +23,8 @@ object NotVeri {
         try {
             val a = JSONArray(raw)
             for (i in 0 until a.length()) {
-                val o = a.getJSONObject(i)
+                val o = a.optJSONObject(i) ?: continue
+                if (!o.has("id") || !o.has("text")) continue
                 if (o.optBoolean("done", false)) continue
                 liste.add(
                     Kayit(
@@ -43,39 +43,11 @@ object NotVeri {
         )
         return sirali.map { Pair(it.id, if (it.pin) "\uD83D\uDCCC " + it.text else it.text) }
     }
-
-    fun bitir(ctx: Context, id: Long) {
-        val sp = ctx.getSharedPreferences(DOSYA, Context.MODE_PRIVATE)
-        val raw = sp.getString(ANAHTAR, null) ?: return
-        try {
-            val a = JSONArray(raw)
-            val yeni = JSONArray()
-            for (i in 0 until a.length()) {
-                val o: JSONObject = a.getJSONObject(i)
-                if (o.getLong("id") == id) {
-                    o.put("done", true)
-                    o.put("doneMs", System.currentTimeMillis())
-                }
-                yeni.put(o)
-            }
-            sp.edit().putString(ANAHTAR, yeni.toString()).commit()
-        } catch (e: Exception) {
-        }
-    }
 }
 
 class NotWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
         for (id in ids) guncelle(context, mgr, id)
-    }
-
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        if (intent.action == "com.hatirlatici.NOT_BITTI") {
-            val id = intent.getLongExtra("id", -1L)
-            if (id >= 0) NotVeri.bitir(context, id)
-            yenile(context)
-        }
     }
 
     companion object {

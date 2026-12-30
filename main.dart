@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:alarm/alarm.dart' as alm;
 import 'package:android_intent_plus/android_intent.dart';
@@ -9,9 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -19,12 +18,10 @@ import 'package:timezone/timezone.dart' as tz;
 
 // ---------------------------------------------------------------- sabitler
 
-const kChAlarm = 'hatirlatici_alarm_v2';
 const kChOnce = 'hatirlatici_onceden_v1';
 const kPaket = 'com.hatirlatici.hatirlatici';
 
 final FlutterLocalNotificationsPlugin plugin = FlutterLocalNotificationsPlugin();
-final FlutterTts tts = FlutterTts();
 final ValueNotifier<int> yenileSinyali = ValueNotifier<int>(0);
 
 const kArka = Color(0xFF0B0C10);
@@ -108,12 +105,35 @@ class Hat {
       };
 
   factory Hat.fromJson(Map<String, dynamic> j) => Hat(
-        id: j['id'] as int,
+        id: (j['id'] as num).toInt(),
         title: j['title'] as String,
-        whenMs: j['whenMs'] as int,
+        whenMs: (j['whenMs'] as num).toInt(),
         done: (j['done'] as bool?) ?? false,
         early: (j['early'] as bool?) ?? false,
       );
+}
+
+/// Kayıtları tek tek çözer: bozuk bir kayıt diğerlerini götürmez.
+/// Atlanan bir şey varsa ham metin ayrı bir anahtarda saklanır.
+Future<List<T>> listeCoz<T>(SharedPreferences p, String anahtar, String raw,
+    T Function(Map<String, dynamic>) coz) async {
+  final sonuc = <T>[];
+  bool bozuk = false;
+  try {
+    for (final e in jsonDecode(raw) as List) {
+      try {
+        sonuc.add(coz(Map<String, dynamic>.from(e as Map)));
+      } catch (_) {
+        bozuk = true;
+      }
+    }
+  } catch (_) {
+    bozuk = true;
+  }
+  if (bozuk && p.getString('${anahtar}_bozuk') != raw) {
+    await p.setString('${anahtar}_bozuk', raw);
+  }
+  return sonuc;
 }
 
 class Store {
@@ -125,14 +145,7 @@ class Store {
     await p.reload();
     final raw = p.getString(_k);
     if (raw == null) return [];
-    try {
-      final l = jsonDecode(raw) as List;
-      return l
-          .map((e) => Hat.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
-    } catch (_) {
-      return [];
-    }
+    return listeCoz(p, _k, raw, Hat.fromJson);
   }
 
   static Future<void> save(List<Hat> l) async {
@@ -208,16 +221,11 @@ class NotStore {
     await p.reload();
     final raw = p.getString(_k);
     if (raw == null) return [];
-    try {
-      final simdi = DateTime.now().millisecondsSinceEpoch;
-      final l = jsonDecode(raw) as List;
-      return l
-          .map((e) => Not.fromJson(Map<String, dynamic>.from(e as Map)))
-          .where((n) => !n.done || simdi - n.doneMs < _sakla.inMilliseconds)
-          .toList();
-    } catch (_) {
-      return [];
-    }
+    final simdi = DateTime.now().millisecondsSinceEpoch;
+    final l = await listeCoz(p, _k, raw, Not.fromJson);
+    return l
+        .where((n) => !n.done || simdi - n.doneMs < _sakla.inMilliseconds)
+        .toList();
   }
 
   static Future<void> save(List<Not> l) async {
@@ -345,6 +353,10 @@ const Map<String, int> _onlar = {
   'otuz': 30,
   'kırk': 40,
   'elli': 50,
+  'altmış': 60,
+  'yetmiş': 70,
+  'seksen': 80,
+  'doksan': 90,
 };
 const List<String> _ekListe = [
   'de', 'da', 'te', 'ta', 'ye', 'ya', 'yi', 'yı', 'yu', 'yü', //
@@ -416,10 +428,6 @@ const Set<String> _dolgu = {
   'rica',
   'ederim',
   'eder',
-  'kurar',
-  'ayarlar',
-  'koy',
-  'koyar',
   'olsun',
   'çalsın',
   'alarmı',
@@ -445,12 +453,14 @@ const Set<String> _dolgu = {
   'küsurlarda',
   'küsurunda',
   'küsüratında',
-  'kur',
-  'ayarla',
   'alarm',
   'uyar',
   'uyarı',
 };
+// Yalnızca alarm kurma komutunda gereksiz olan fiiller ("çadırı kur" kalır)
+const Set<String> _komutFiil = {'kur', 'kurar', 'ayarla', 'ayarlar'};
+const Set<String> _koyFiil = {'koy', 'koyar'};
+const Set<String> _belirtme = {'i', 'ı', 'u', 'ü', 'yi', 'yı', 'yu', 'yü'};
 const Set<String> _sayiDegil = {
   'bin',
   'milyon',
@@ -506,7 +516,8 @@ final RegExp _rakamEk =
 class _Kok {
   final int v;
   final bool sx;
-  _Kok(this.v, this.sx);
+  final String ek;
+  _Kok(this.v, this.sx, [this.ek = '']);
 }
 
 class _Say {
@@ -514,17 +525,19 @@ class _Say {
   final int c;
   final bool sx;
   final bool kelime;
-  _Say(this.v, this.c, this.sx, this.kelime);
+  final String ek;
+  _Say(this.v, this.c, this.sx, this.kelime, [this.ek = '']);
 }
 
 _Kok? _kokCoz(String t) {
+  if (t == 'bira') return null; // "bir" + "a" değil, içecek
   if (_birler.containsKey(t)) return _Kok(_birler[t]!, false);
   if (_onlar.containsKey(t)) return _Kok(_onlar[t]!, false);
   for (final sf in _ekListe) {
     if (t.length > sf.length && t.endsWith(sf)) {
       final b = t.substring(0, t.length - sf.length);
-      if (_birler.containsKey(b)) return _Kok(_birler[b]!, true);
-      if (_onlar.containsKey(b)) return _Kok(_onlar[b]!, true);
+      if (_birler.containsKey(b)) return _Kok(_birler[b]!, true, sf);
+      if (_onlar.containsKey(b)) return _Kok(_onlar[b]!, true, sf);
     }
   }
   return null;
@@ -540,10 +553,36 @@ _Say? _sayiOku(List<String> w, int i, List<bool> used) {
   if (r.v >= 10 && r.v % 10 == 0 && !r.sx && i + 1 < n && !used[i + 1]) {
     final r2 = _kokCoz(w[i + 1]);
     if (r2 != null && r2.v >= 1 && r2.v <= 9) {
-      return _Say(r.v + r2.v, 2, r2.sx, true);
+      return _Say(r.v + r2.v, 2, r2.sx, true, r2.ek);
     }
   }
-  return _Say(r.v, 1, r.sx, true);
+  return _Say(r.v, 1, r.sx, true, r.ek);
+}
+
+// "yarın 9 toplantı" saattir, "yarın 2 ekmek al" adettir. Sayıdan sonraki söz
+// etkinlik ya da yönelme/belirtme ekli bir ad ise ("bankaya") sayı saattir.
+final RegExp _etkinlik = RegExp(
+    r'^(randevu|toplantı|görüşme|buluş|mülakat|sınav|konser|düğün|nişan|davet|maç|doktor|kahvaltı|ders|kurs|spor|uçuş|uçak|otobüs|mesai|cenaze|mevlit|nikah)');
+final RegExp _ekliAd = RegExp(
+    r'^.{3,}(ya|ye|yı|yi|yu|yü|na|ne|nı|ni|te|ta|den|dan|ten|tan)$');
+
+bool _bolumeUygun(String? bolum, int v) {
+  if (v > 12) return true;
+  switch (bolum) {
+    case 'sabah':
+      return v >= 5 && v <= 11;
+    case 'ogle':
+      return v >= 11 || v <= 3;
+    case 'ogleden':
+      return v <= 6;
+    case 'aksam':
+      return v >= 5;
+    case 'gece':
+      return v >= 9 || v <= 4;
+    case 'sabaha':
+      return v >= 3 && v <= 6;
+  }
+  return false;
 }
 
 bool _sonSaatYok = false;
@@ -555,20 +594,24 @@ String _trNormalize(String raw) {
   t = t.replaceAllMapped(
       RegExp(r'(\d{1,2}(?:[.:]\d{2})?)\s+(de|da|te|ta|den|dan|e|a|ye|ya)(?=\s|$|[,.;])'),
       (m) => "${m[1]}'${m[2]}");
+  // "1,5 saat" / "1.5 saat" -> "1 buçuk saat"
+  t = t.replaceAllMapped(RegExp(r'(?<![\d.,])(\d{1,2})[.,]5\s+(?=(?:saat|gün|hafta|ay)\s)'),
+      (m) => '${m[1]} buçuk ');
   t = t.replaceAllMapped(RegExp(r'[Bb]uçuğ[a-zçğıöşü]*'), (m) => 'buçuk');
   return t;
 }
 
-Parsed parseTr(String raw, DateTime now) {
+Parsed parseTr(String raw, DateTime now, {bool komut = false}) {
   _sonSaatYok = false;
-  final p = _parseTrIc(_trNormalize(raw), now);
+  final p = _parseTrIc(_trNormalize(raw), now, komut);
   return Parsed(p.title, p.when, !_sonSaatYok);
 }
 
-Parsed _parseTrIc(String raw, DateTime now) {
-  final temiz = raw.replaceAll('’', "'").replaceAll(',', ' ');
+Parsed _parseTrIc(String raw, DateTime now, bool komut) {
+  final temiz = raw.replaceAll('’', "'").replaceAll(RegExp(r',(?!\d)|(?<!\d),'), ' ');
   final orig = <String>[];
   final glue = <bool>[];
+  final bag = <String>[]; // önceki parçayla arasındaki işaret
   for (final p in temiz.split(RegExp(r'\s+'))) {
     if (p.isEmpty) continue;
     final parts = p.split("'");
@@ -579,11 +622,14 @@ Parsed _parseTrIc(String raw, DateTime now) {
       if (m != null) {
         orig.add(m.group(1)!);
         glue.add(false);
+        bag.add('');
         orig.add(m.group(2)!);
         glue.add(true);
+        bag.add('');
       } else {
         orig.add(q);
         glue.add(k > 0);
+        bag.add("'");
       }
     }
   }
@@ -606,6 +652,7 @@ Parsed _parseTrIc(String raw, DateTime now) {
   String? period;
   int? hour;
   int minute = 0;
+  bool kalaVar = false;
 
   // 1) göreli süreler ve "20 Aralık" gibi tarihler
   for (int i = 0; i < n; i++) {
@@ -621,9 +668,30 @@ Parsed _parseTrIc(String raw, DateTime now) {
       used[i] = used[i + 1] = used[i + 2] = true;
       continue;
     }
+    if (RegExp(r'^\d{3,4}$').hasMatch(t) &&
+        (nx(i) == 'dakika' || nx(i) == 'dk') &&
+        _sonraSozu.contains(nx(i, 2))) {
+      relMin = int.parse(t);
+      used[i] = used[i + 1] = used[i + 2] = true;
+      continue;
+    }
     final r = _sayiOku(w, i, used);
     if (r != null) {
       int j = i + r.c;
+      // "2 saat 30 dakika sonra"
+      if (nx(j, 0) == 'saat') {
+        final r2 = _sayiOku(w, j + 1, used);
+        final k = r2 == null ? n : j + 1 + r2.c;
+        if (r2 != null &&
+            (nx(k, 0) == 'dakika' || nx(k, 0) == 'dk') &&
+            _sonraSozu.contains(nx(k))) {
+          relMin = r.v * 60 + r2.v;
+          for (int q = i; q <= k + 1; q++) {
+            used[q] = true;
+          }
+          continue;
+        }
+      }
       bool half = false;
       if (j + 1 < n &&
           !used[j] &&
@@ -747,6 +815,11 @@ Parsed _parseTrIc(String raw, DateTime now) {
     } else if (t == 'sabaha' && nx(i) == 'karşı') {
       period = 'sabaha';
       used[i] = used[i + 1] = true;
+    } else if (t == 'gece' &&
+        const {'yarısı', 'yarısında', 'yarısına'}.contains(nx(i))) {
+      period = 'gece';
+      hour = 12;
+      used[i] = used[i + 1] = true;
     } else if (_bolumler.containsKey(t)) {
       period = _bolumler[t];
       used[i] = true;
@@ -798,11 +871,36 @@ Parsed _parseTrIc(String raw, DateTime now) {
           sx ||
           (_ekSet.contains(nxt) && j0 < n && glue[j0]) ||
           nxt.startsWith('buçuk') ||
-          nxt == 'çeyrek' ||
-          (oncekiKullanildi &&
-              !_sayiDegil.contains(nxt) &&
-              nxt != 'gün' &&
-              nxt != 'hafta');
+          nxt == 'çeyrek';
+      if (!ctx && oncekiKullanildi && !_sayiDegil.contains(nxt)) {
+        final bolumOnce = _bolumler.containsKey(pw) ||
+            pw.startsWith('akşam') ||
+            (period == 'ogleden' && pw == 'sonra') ||
+            (period == 'sabaha' && pw == 'karşı');
+        final dk = _sayiOku(w, j0, used);
+        if (nxt.isEmpty) {
+          ctx = true;
+        } else if (r.v == 1 && kelime) {
+          ctx = false; // "yarın bir doktora git": saat değil
+        } else {
+          ctx = _dolgu.contains(nxt) ||
+              _uzunEk.contains(nxt) ||
+              nxt == 'için' ||
+              nxt.startsWith('hatırlat') ||
+              (dk != null && dk.v % 5 == 0) ||
+              _etkinlik.hasMatch(nxt) ||
+              _ekliAd.hasMatch(nxt) ||
+              (bolumOnce && _bolumeUygun(period, r.v));
+        }
+      }
+      final gece3 = [for (int k = j0; k < n && k < j0 + 3; k++) w[k]]
+          .any((x) => x == 'geçe' || x == 'geçiyor');
+      // "biri gelecek", "üçü kaldı": belirtme ekli sayı, "geçe" yoksa saat değil
+      if (sx && _belirtme.contains(r.ek) && p != 'saat' && !gece3) ctx = false;
+      // "birde" çoğu zaman "bir de" demektir
+      if (sx && r.v == 1 && r.ek == 'de' && p != 'saat' && !oncekiKullanildi) {
+        ctx = false;
+      }
       if (r.v == 10 && kelime && c == 1) {
         final saatOnce = pw == 'saat';
         final bolumOnce = _bolumler.containsKey(pw);
@@ -838,6 +936,7 @@ Parsed _parseTrIc(String raw, DateTime now) {
         j++;
       } else if (nxj(0) == 'çeyrek' && (nxj(1) == 'var' || nxj(1) == 'kala')) {
         hh = (hh - 1 + 24) % 24;
+        kalaVar = true;
         mm = 45;
         used[j] = used[j + 1] = true;
         j += 2;
@@ -857,6 +956,7 @@ Parsed _parseTrIc(String raw, DateTime now) {
             j += r2.c + 1;
           } else if (sonraki == 'var' || sonraki == 'kala') {
             hh = (hh - 1 + 24) % 24;
+            kalaVar = true;
             mm = 60 - r2.v;
             for (int k = j; k <= j + r2.c; k++) {
               used[k] = true;
@@ -889,19 +989,25 @@ Parsed _parseTrIc(String raw, DateTime now) {
     hour = hh;
     minute = mm;
   }
+  // "bire on var" gündüz 12:50'dir, 00:50 değil
+  if (kalaVar && hour == 0 && period != 'gece') hour = 12;
 
   for (int i = 1; i < n; i++) {
     if (w[i] == 'kadar' && !used[i] && used[i - 1]) used[i] = true;
   }
 
   // başlık
+  final alarmSozu = w.any((x) => x.startsWith('alarm'));
   final words = <String>[];
   bool oncekiKaldi = false;
   for (int i = 0; i < n; i++) {
-    final keep = !used[i] && !_dolgu.contains(w[i]);
+    final keep = !used[i] &&
+        !_dolgu.contains(w[i]) &&
+        !((komut || alarmSozu) && _komutFiil.contains(w[i])) &&
+        !(alarmSozu && _koyFiil.contains(w[i]));
     if (keep && glue[i]) {
       if (oncekiKaldi && words.isNotEmpty) {
-        words[words.length - 1] = "${words.last}'${orig[i]}";
+        words[words.length - 1] = '${words.last}${bag[i]}${orig[i]}';
       }
     } else if (keep) {
       words.add(orig[i]);
@@ -924,7 +1030,9 @@ Parsed _parseTrIc(String raw, DateTime now) {
   DateTime? date;
   if (relMonths != null) {
     final mo = today.month - 1 + relMonths;
-    date = DateTime(today.year + mo ~/ 12, mo % 12 + 1, min(today.day, 28));
+    final y = today.year + mo ~/ 12;
+    final m = mo % 12 + 1;
+    date = DateTime(y, m, min(today.day, DateTime(y, m + 1, 0).day));
   } else if (relDays != null) {
     date = gunEkle(today, relDays);
   } else if (dayD != null && dayM != null) {
@@ -954,6 +1062,7 @@ Parsed _parseTrIc(String raw, DateTime now) {
 
   int hh;
   int mm;
+  int gunArti = 0;
   if (hour == null && period == null) {
     if (date == null) return Parsed(title, null);
     _sonSaatYok = true;
@@ -983,12 +1092,14 @@ Parsed _parseTrIc(String raw, DateTime now) {
   } else {
     hh = hour;
     mm = minute;
-    if (period == 'aksam' && hh < 12) {
+    if (hh == 24 || (hh == 12 && (period == 'aksam' || period == 'gece'))) {
+      // gece yarısı: söylenen günün bitişi
+      hh = 0;
+      gunArti = 1;
+    } else if (period == 'aksam' && hh < 12) {
       hh += 12;
     } else if (period == 'gece') {
-      if (hh == 12) {
-        hh = 0;
-      } else if (hh >= 6 && hh < 12) {
+      if (hh >= 6 && hh < 12) {
         hh += 12;
       }
     } else if (period == 'ogleden' && hh < 12) {
@@ -1015,7 +1126,7 @@ Parsed _parseTrIc(String raw, DateTime now) {
     }
     return Parsed(title, cand);
   }
-  var cand = DateTime(date.year, date.month, date.day, hh, mm);
+  var cand = DateTime(date.year, date.month, date.day + gunArti, hh, mm);
   if (!cand.isAfter(now)) {
     if (gunFarki(date, now) == 0 &&
         belirsiz &&
@@ -1041,32 +1152,6 @@ Parsed _parseTrIc(String raw, DateTime now) {
 
 // ---------------------------------------------------------------- bildirimler ve ses
 
-NotificationDetails alarmDetails() {
-  return NotificationDetails(
-    android: AndroidNotificationDetails(
-      kChAlarm,
-      'Hatırlatmalar',
-      channelDescription: 'Zamanı gelen hatırlatmalar (alarm sesiyle)',
-      importance: Importance.max,
-      priority: Priority.max,
-      category: AndroidNotificationCategory.alarm,
-      fullScreenIntent: true,
-      audioAttributesUsage: AudioAttributesUsage.alarm,
-      playSound: true,
-      sound: const UriAndroidNotificationSound('content://settings/system/alarm_alert'),
-      enableVibration: true,
-      vibrationPattern: Int64List.fromList(<int>[0, 700, 300, 700, 300, 700]),
-      additionalFlags: Int32List.fromList(<int>[4]),
-      timeoutAfter: 180000,
-      ticker: 'Hatırlatma',
-      actions: const <AndroidNotificationAction>[
-        AndroidNotificationAction('tamam', 'Tamam'),
-        AndroidNotificationAction('ertele', '10 dk ertele'),
-      ],
-    ),
-  );
-}
-
 NotificationDetails onceDetails() {
   return const NotificationDetails(
     android: AndroidNotificationDetails(
@@ -1087,21 +1172,10 @@ Future<void> initNotifications() async {
   );
   await plugin.initialize(
     init,
-    onDidReceiveNotificationResponse: onResponseFg,
-    onDidReceiveBackgroundNotificationResponse: onResponseBg,
+    onDidReceiveNotificationResponse: (_) => yenileSinyali.value++,
   );
   final a = plugin.resolvePlatformSpecificImplementation<
       AndroidFlutterLocalNotificationsPlugin>();
-  await a?.createNotificationChannel(const AndroidNotificationChannel(
-    kChAlarm,
-    'Hatırlatmalar',
-    description: 'Zamanı gelen hatırlatmalar (alarm sesiyle)',
-    importance: Importance.max,
-    playSound: true,
-    sound: UriAndroidNotificationSound('content://settings/system/alarm_alert'),
-    enableVibration: true,
-    audioAttributesUsage: AudioAttributesUsage.alarm,
-  ));
   await a?.createNotificationChannel(const AndroidNotificationChannel(
     kChOnce,
     'Önceden haber',
@@ -1110,32 +1184,16 @@ Future<void> initNotifications() async {
   ));
 }
 
-Future<void> initTts() async {
-  try {
-    await tts.setLanguage('tr-TR');
-    await tts.setSpeechRate(0.45);
-    await tts.setVolume(1.0);
-  } catch (_) {}
-}
-
-Future<void> konus(String metin) async {
-  try {
-    await tts.stop();
-    await tts.speak(metin);
-  } catch (_) {}
-}
-
 Future<void> zamanla(
   int bildirimId,
   int hatId,
   String baslik,
   DateTime when, {
-  required bool alarm,
   String? govde,
 }) async {
   if (!when.isAfter(DateTime.now())) return;
   final d = tz.TZDateTime.from(when, tz.local);
-  final det = alarm ? alarmDetails() : onceDetails();
+  final det = onceDetails();
   final body = govde ?? 'Hatırlatma zamanı';
   final payload = '$hatId|$baslik';
   try {
@@ -1173,6 +1231,10 @@ alm.AlarmSettings alarmAyari(int id, DateTime when, String baslik) {
     loopAudio: true,
     vibrate: true,
     warningNotificationOnKill: false,
+    // Aynı dakikaya kurulan iki hatırlatma birbirini silmesin
+    allowSameSecondScheduling: true,
+    // Telefon kapalıyken zamanı geçen hatırlatma, açılınca yine çalsın
+    androidStaleAfter: const Duration(hours: 12),
     androidFullScreenIntent: true,
     volumeSettings: alm.VolumeSettings.fade(
       volume: 0.9,
@@ -1199,11 +1261,25 @@ Future<void> bildirimIptal(int id) async {
   } catch (_) {}
 }
 
+/// "Bir gün önce" bildiriminin numarası. Alarm numaralarıyla çakışmasın diye
+/// ayrı bir aralıkta.
+int onceId(int hatId) => 100000000 + hatId;
+
+DateTime onceZamani(DateTime w) => DateTime(w.year, w.month, w.day - 1, 20, 0);
+
+/// Eski sürümlerin çakışabilen bildirimlerini bir kez temizler
+Future<void> eskiBildirimleriTemizle() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    if (p.getBool('bildirim_goc_v2') ?? false) return;
+    await plugin.cancelAll();
+    await p.setBool('bildirim_goc_v2', true);
+  } catch (_) {}
+}
+
 Future<void> iptalHat(int id) async {
   await alarmDurdur(id);
-  await bildirimIptal(id * 10 + 1);
-  await bildirimIptal(id * 10 + 2);
-  await bildirimIptal(id * 10 + 3);
+  await bildirimIptal(onceId(id));
 }
 
 Future<void> kurHat(Hat h) async {
@@ -1211,16 +1287,15 @@ Future<void> kurHat(Hat h) async {
     await iptalHat(h.id);
     return;
   }
-  await bildirimIptal(h.id * 10 + 2);
+  await bildirimIptal(onceId(h.id));
   if (h.when.isAfter(DateTime.now())) {
     await alarmDurdur(h.id);
     await alm.Alarm.set(alarmSettings: alarmAyari(h.id, h.when, h.title));
   }
   if (h.early) {
     final w = h.when;
-    final e = DateTime(w.year, w.month, w.day - 1, 20, 0);
-    await zamanla(h.id * 10 + 2, h.id, 'Yarın: ${h.title}', e,
-        alarm: false, govde: 'Yarın saat ${hhmm(w)}');
+    await zamanla(onceId(h.id), h.id, 'Yarın: ${h.title}', onceZamani(w),
+        govde: 'Yarın saat ${hhmm(w)}');
   }
 }
 
@@ -1232,50 +1307,6 @@ Future<void> hepsiniYenidenKur(List<Hat> l) async {
       } catch (_) {}
     }
   }
-}
-
-void onResponseFg(NotificationResponse r) {
-  yanitIsle(r, fg: true);
-}
-
-@pragma('vm:entry-point')
-void onResponseBg(NotificationResponse r) {
-  yanitIsle(r, fg: false);
-}
-
-Future<void> yanitIsle(NotificationResponse r, {required bool fg}) async {
-  final payload = r.payload ?? '';
-  final i = payload.indexOf('|');
-  final id = int.tryParse(i > 0 ? payload.substring(0, i) : payload) ?? 0;
-  final baslik = i >= 0 ? payload.substring(i + 1) : 'Hatırlatma';
-  try {
-    if (r.actionId == 'ertele') {
-      if (!fg) await initNotifications();
-      final yeni = DateTime.now().add(const Duration(minutes: 10));
-      await zamanla(id * 10 + 3, id, baslik, yeni, alarm: true);
-      final l = await Store.load();
-      final k = l.indexWhere((e) => e.id == id);
-      if (k >= 0) {
-        l[k].whenMs = yeni.millisecondsSinceEpoch;
-        l[k].done = false;
-        await Store.save(l);
-      }
-    } else if (r.actionId == 'tamam') {
-      final l = await Store.load();
-      final k = l.indexWhere((e) => e.id == id);
-      if (k >= 0) {
-        l[k].done = true;
-        await Store.save(l);
-      }
-      await plugin.cancel(id * 10 + 2);
-      await plugin.cancel(id * 10 + 3);
-    } else if (fg) {
-      await plugin.cancel(id * 10 + 1);
-      await plugin.cancel(id * 10 + 3);
-      await konus('Hatırlatma. $baslik');
-    }
-    yenileSinyali.value++;
-  } catch (_) {}
 }
 
 // ---------------------------------------------------------------- akıllı çözümleme
@@ -1301,7 +1332,7 @@ const kKatGenel =
 final List<MapEntry<Kat, RegExp>> _katKurallari = [
   MapEntry(
       kKatGider,
-      RegExp(r'(?<![a-zçğıöşü])(borç|borc|ödeme|öde(?!v)|fatura|kira|aidat|taksit|kredi|maaş|gider|havale|eft|iban|tahsilat|senet|cari hesap)')),
+      RegExp(r'(?<![a-zçğıöşü])(borç|borc|ödeme|öde(?!v)|fatura|kira(?!z)|aidat|taksit|kredi|maaş|gider|havale|eft|iban|tahsilat|senet|cari hesap)')),
   MapEntry(
       kKatSaglik,
       RegExp(r'(?<![a-zçğıöşü])(ilaç|doktor|tahlil|hastane|eczane|diş|aşı|reçete|sağlık)')),
@@ -1432,7 +1463,7 @@ String notTemizle(String ham) {
   var t = ham.trim();
   t = t.replaceFirst(RegExp(r'^(lütfen|bana)\s+', caseSensitive: false), '');
   t = t.replaceFirst(
-      RegExp(r'^not\s*(al|et|düş)?\s*[:,]?\s+', caseSensitive: false), '');
+      RegExp(r'^not\s*(al|et|düş)?\s*[:,]?\s+(?!defter|kağı)', caseSensitive: false), '');
   t = t.replaceFirst(
       RegExp(r'\s+(diye\s+)?not\s+(al|et|düş)$', caseSensitive: false), '');
   t = t.trim();
@@ -1454,7 +1485,7 @@ final RegExp _notNiyeti = RegExp(
 
 // "hatırlat / alarm kur / uyar / haber ver ..." -> HATIRLATMA
 final RegExp _hatNiyeti = RegExp(
-    r'(?<![a-zçğıöşü])(?:hatırlat[a-zçğıöşü]*|anımsat[a-zçğıöşü]*|(?:bir\s+)?alarm[a-zçğıöşü]*\s+(?:kur|ayarla|koy|ekle|olsun|çal|yap|oluştur|lazım|gerek)[a-zçğıöşü]*|uyandır[a-zçğıöşü]*|uyar(?!ı)[a-zçğıöşü]*|haber\s+ver[a-zçğıöşü]*|unutturma[a-zçğıöşü]*|çalsın|çalar)(?![a-zçğıöşü])');
+    r'(?<![a-zçğıöşü])(?:hatırlat[a-zçğıöşü]*(?:\s+(?:kur|ayarla|koy|ekle|oluştur))?|anımsat[a-zçğıöşü]*|(?:bir\s+)?alarm[a-zçğıöşü]*\s+(?:kur|ayarla|koy|ekle|olsun|çal|yap|oluştur|lazım|gerek)[a-zçğıöşü]*|uyandır[a-zçğıöşü]*|uyar(?!ı)[a-zçğıöşü]*|haber\s+ver[a-zçğıöşü]*|unutturma[a-zçğıöşü]*|çalsın|çalar(?!\s+saat))(?![a-zçğıöşü])');
 
 String _sil(String t, RegExp re) {
   final low = trLower(t);
@@ -1512,9 +1543,11 @@ String _notMetni(String t, String ham) {
 }
 
 final RegExp _gunIsareti = RegExp(
-    r'(yarın|bugün|öbür gün|ertesi gün|haftaya|pazartesi|salı|çarşamba|perşembe|cumartesi|cuma|pazar)');
+    r'(?<![a-zçğıöşü])((?:(?:haftaya|gelecek hafta|önümüzdeki hafta|gelecek|önümüzdeki)\s+)?(?:pazartesi|salı|çarşamba|perşembe|cumartesi|cuma|pazar(?![a-zçğıöşü]))'
+    r'|\d{1,2}\s+(?:ocak|şubat|mart|nisan|mayıs|haziran|temmuz|ağustos|eylül|ekim|kasım|aralık)|ayın\s+\d{1,2}|\d{1,2}\s+gün\s+sonra'
+    r'|yarından sonra|yarın|bugün|öbür gün|ertesi gün|haftaya)');
 final RegExp _ayiranlar =
-    RegExp(r'(\s*[,;]\s*|\s+(?:ve de|ve|bir de|ayrıca|ardından)\s+)');
+    RegExp(r'(\s*(?:,(?!\d)|(?<!\d),|;)\s*|\s+(?:ve de|ve|bir de|ayrıca|ardından)\s+)');
 
 // Tek cümlede birden çok iş varsa ayırır:
 // "yarın 9'da bankaya git ve akşam 6'da market" -> iki ayrı girdi
@@ -1580,12 +1613,15 @@ List<Girdi> girdiCoz(String raw, DateTime now) {
     }
   }
   gruplar.add(cur);
+  if (gruplar.every((g) => g.trim().isEmpty)) {
+    return [Girdi(metin, metin, null)];
+  }
 
   return gruplar
       .where((g) => g.trim().isNotEmpty)
       .map((g) {
         final nv = niyetBul(g, now);
-        final p = parseTr(nv.metin, now);
+        final p = parseTr(nv.metin, now, komut: nv.tur == 2);
         if (nv.tur == 1) {
           return Girdi(nv.metin, trBuyuk(nv.metin), null, 1);
         }
@@ -1603,9 +1639,13 @@ List<Girdi> girdiCoz(String raw, DateTime now) {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await initNotifications();
-  await alm.Alarm.init();
-  await initTts();
+  // Biri hata verse bile uygulama açılsın
+  try {
+    await initNotifications();
+  } catch (_) {}
+  try {
+    await alm.Alarm.init();
+  } catch (_) {}
   runApp(const HatApp());
 }
 
@@ -1726,6 +1766,7 @@ class _AnaSayfaState extends State<AnaSayfa>
   List<Not> notlar = [];
   List<Hat> items = [];
   Timer? _timer;
+  StreamSubscription<dynamic>? _calanDinle;
   final Set<String> _okundu = {};
   bool _uyari = false;
 
@@ -1739,6 +1780,8 @@ class _AnaSayfaState extends State<AnaSayfa>
       if (c.method == 'notlar' && mounted) setState(() => _sekme = 1);
     });
     _baslat();
+    // Alarm çalar çalmaz ekranda göster (5 saniyelik yoklamayı bekleme)
+    _calanDinle = alm.Alarm.ringing.listen((_) => _nabiz());
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _nabiz());
   }
 
@@ -1750,6 +1793,7 @@ class _AnaSayfaState extends State<AnaSayfa>
     _nabizAnim.dispose();
     _araC.dispose();
     _timer?.cancel();
+    _calanDinle?.cancel();
     super.dispose();
   }
 
@@ -1770,23 +1814,9 @@ class _AnaSayfaState extends State<AnaSayfa>
       items = l;
       notlar = nl;
     });
+    await eskiBildirimleriTemizle();
     await hepsiniYenidenKur(l);
     await _saglikKontrol();
-    // Bildirime dokunarak açıldıysa başlığı sesli oku
-    try {
-      final d = await plugin.getNotificationAppLaunchDetails();
-      final resp = d?.notificationResponse;
-      if (d != null && d.didNotificationLaunchApp && resp != null) {
-        final p = resp.payload ?? '';
-        final i = p.indexOf('|');
-        if (i > 0 && (resp.actionId == null || resp.actionId!.isEmpty)) {
-          final hid = int.tryParse(p.substring(0, i)) ?? 0;
-          await plugin.cancel(hid * 10 + 1);
-          await plugin.cancel(hid * 10 + 3);
-          await konus('Hatırlatma. ${p.substring(i + 1)}');
-        }
-      }
-    } catch (_) {}
     try {
       final nt = await _kanal.invokeMethod<bool>('notlarMi') ?? false;
       if (nt && mounted) setState(() => _sekme = 1);
@@ -1827,31 +1857,50 @@ class _AnaSayfaState extends State<AnaSayfa>
 
   bool _dialogAcik = false;
 
-  // Zamanı gelen hatırlatmayı sesli oku ve ekranda göster
+  bool _nabizCalisiyor = false;
+
+  // Zamanı gelen hatırlatmayı ekranda göster. Alarm hâlâ çalıyorsa ne kadar
+  // zaman geçmiş olursa olsun göster ki uygulamadan durdurulabilsin.
   Future<void> _nabiz() async {
-    await _yukle();
-    if (_dialogAcik || !mounted) return;
-    final now = DateTime.now();
-    for (final h in items) {
-      if (h.done) continue;
-      final fark = now.difference(h.when);
-      final anahtar = '${h.id}-${h.whenMs}';
-      if (!fark.isNegative &&
-          fark < const Duration(minutes: 3) &&
-          !_okundu.contains(anahtar)) {
-        _okundu.add(anahtar);
-        await _calDialog(h);
-        break;
+    if (_nabizCalisiyor) return;
+    _nabizCalisiyor = true;
+    Hat? calan;
+    try {
+      await _yukle();
+      if (_dialogAcik || !mounted) return;
+      final now = DateTime.now();
+      for (final h in List<Hat>.from(items)) {
+        if (h.done) continue;
+        final fark = now.difference(h.when);
+        if (fark.isNegative || _okundu.contains('${h.id}-${h.whenMs}')) continue;
+        if (fark < const Duration(minutes: 3) || await _caliyor(h.id)) {
+          calan = h;
+          break;
+        }
       }
+      if (calan == null || _dialogAcik || !mounted) return;
+      _okundu.add('${calan.id}-${calan.whenMs}');
+      _dialogAcik = true;
+    } finally {
+      _nabizCalisiyor = false;
+    }
+    try {
+      await _calDialog(calan);
+    } finally {
+      _dialogAcik = false;
+    }
+  }
+
+  Future<bool> _caliyor(int id) async {
+    try {
+      return await alm.Alarm.isRinging(id);
+    } catch (_) {
+      return false;
     }
   }
 
   Future<void> _calDialog(Hat h) async {
-    _dialogAcik = true;
-    if (!mounted) {
-      _dialogAcik = false;
-      return;
-    }
+    if (!mounted) return;
     final secim = await showDialog<String>(
       context: context,
       barrierDismissible: false,
@@ -1889,6 +1938,7 @@ class _AnaSayfaState extends State<AnaSayfa>
         l[k].whenMs =
             DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch;
         l[k].done = false;
+        l[k].early = false;
         await Store.save(l);
         try {
           await kurHat(l[k]);
@@ -1896,7 +1946,6 @@ class _AnaSayfaState extends State<AnaSayfa>
         if (mounted) setState(() => items = l);
       }
     }
-    _dialogAcik = false;
   }
 
   Future<void> _mikrofon() async {
@@ -2014,6 +2063,7 @@ class _AnaSayfaState extends State<AnaSayfa>
     setState(() => _sekme = 1);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: const Text('Nota eklendi'),
+      persist: false,
       action: SnackBarAction(
         label: 'Saat ekle',
         onPressed: () => _notuHatirlatmayaCevir(n),
@@ -2076,6 +2126,7 @@ class _AnaSayfaState extends State<AnaSayfa>
     setState(() => notlar = l);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(silinecek.length == 1 ? 'Not silindi' : 'Notlar silindi'),
+      persist: false,
       action: SnackBarAction(
         label: 'Geri al',
         onPressed: () async {
@@ -2097,6 +2148,7 @@ class _AnaSayfaState extends State<AnaSayfa>
         builder: (ctx, set) => AlertDialog(
           backgroundColor: kYuzey,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+          scrollable: true,
           title: Text(mevcut == null ? 'Yeni not' : 'Notu düzenle'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2131,7 +2183,8 @@ class _AnaSayfaState extends State<AnaSayfa>
         ),
       ),
     );
-    c.dispose();
+    // Pencere kapanış animasyonunda alan hâlâ kullanılıyor: sonra bırak
+    Future<void>.delayed(const Duration(seconds: 1), c.dispose);
     if (sonuc == null || sonuc.text.isEmpty) return;
     if (mevcut == null) {
       await _notEkle(sonuc.text, pin: sonuc.pin);
@@ -2150,6 +2203,8 @@ class _AnaSayfaState extends State<AnaSayfa>
     final h = await _duzenle(baslik: n.text, zaman: null);
     if (h != null) await _notBitir(n, true);
   }
+
+  String? _sonHata;
 
   Future<Hat> _taslagiKaydet(Taslak d, Hat? mevcut, {bool sessiz = false}) async {
     final l = await Store.load();
@@ -2175,16 +2230,20 @@ class _AnaSayfaState extends State<AnaSayfa>
       );
       l.add(h);
     }
+    // Önceki akşam geçmişse "bir gün önce haber" verilemez; vermiş gibi gösterme
+    if (h.early && !onceZamani(h.when).isAfter(DateTime.now())) h.early = false;
     await Store.save(l);
     String? hata;
+    if (!h.when.isAfter(DateTime.now())) hata = 'Bu saat geçti, alarm kurulmadı.';
     try {
       await kurHat(h);
-    } catch (e) {
-      hata = 'Alarm kurulamadı: $e';
+    } catch (_) {
+      hata = 'Alarm kurulamadı. Kalkan simgesinden izinleri kontrol et.';
     }
+    _sonHata = hata;
     if (!mounted) return h;
     setState(() => items = l);
-    if (!sessiz) {
+    if (!sessiz || hata != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(hata ?? 'Kuruldu: ${zamanYazisi(h.when, DateTime.now())}'),
       ));
@@ -2192,7 +2251,7 @@ class _AnaSayfaState extends State<AnaSayfa>
     return h;
   }
 
-  Future<void> _onay(String ust, String alt) async {
+  Future<void> _onay(String ust, String alt, {bool hata = false}) async {
     if (!mounted) return;
     showDialog<void>(
       context: context,
@@ -2200,7 +2259,8 @@ class _AnaSayfaState extends State<AnaSayfa>
       builder: (c) => AlertDialog(
         backgroundColor: kYuzey,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-        icon: const Icon(Icons.check_circle, size: 48, color: kYesil),
+        icon: Icon(hata ? Icons.error_outline : Icons.check_circle,
+            size: 48, color: hata ? kKirmizi : kYesil),
         title: Text(ust,
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
@@ -2208,7 +2268,7 @@ class _AnaSayfaState extends State<AnaSayfa>
             textAlign: TextAlign.center, style: const TextStyle(fontSize: 17)),
       ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 2200));
+    await Future<void>.delayed(Duration(milliseconds: hata ? 4500 : 2200));
   }
 
   // Ana ekran widget'ından: dinle, anladıysa kur, kapanıp ana ekrana dön
@@ -2256,7 +2316,9 @@ class _AnaSayfaState extends State<AnaSayfa>
       final erken = z.difference(simdi) >= const Duration(hours: 36);
       final h = await _taslagiKaydet(Taslak(p.title.trim(), z, erken), null,
           sessiz: true);
-      await _onay(h.title, 'Kuruldu: ${zamanYazisi(h.when, DateTime.now())}');
+      await _onay(h.title,
+          _sonHata ?? 'Kuruldu: ${zamanYazisi(h.when, DateTime.now())}',
+          hata: _sonHata != null);
     } finally {
       _hizliAcik = false;
       await SystemNavigator.pop();
@@ -2291,6 +2353,7 @@ class _AnaSayfaState extends State<AnaSayfa>
     setState(() => items = l);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text('Silindi: ${h.title}'),
+      persist: false,
       action: SnackBarAction(
         label: 'Geri al',
         onPressed: () async {
@@ -2405,7 +2468,7 @@ class _AnaSayfaState extends State<AnaSayfa>
 
   String _kalanYazi(DateTime when, DateTime now) {
     final d = when.difference(now);
-    if (d.isNegative) return 'Kaçırıldı';
+    if (d.isNegative) return 'Zamanı geçti';
     if (d.inMinutes < 1) return 'şimdi';
     if (d.inMinutes < 60) return '${d.inMinutes} dk sonra';
     if (d.inHours < 24) {
@@ -2530,7 +2593,7 @@ class _AnaSayfaState extends State<AnaSayfa>
                                 if (gecmis)
                                   const Padding(
                                     padding: EdgeInsets.only(top: 3),
-                                    child: Text('Kaçırıldı',
+                                    child: Text('Zamanı geçti',
                                         style: TextStyle(
                                             fontSize: 12, color: kKirmizi)),
                                   ),
@@ -3296,7 +3359,7 @@ class _AnaSayfaState extends State<AnaSayfa>
       icerik.add(_bos());
     } else {
       if (sirada != null) icerik.add(_hero(sirada, now));
-      icerik.addAll(_bolum('KAÇIRILAN', kacan, now, renk: kKirmizi));
+      icerik.addAll(_bolum('ZAMANI GEÇEN', kacan, now, renk: kKirmizi));
       icerik.addAll(_bolum('BUGÜN', bugun, now));
       icerik.addAll(_bolum('YARIN', yarin, now));
       icerik.addAll(_bolum('BU HAFTA', hafta, now));
@@ -3458,6 +3521,9 @@ class _SesPenceresiState extends State<SesPenceresi> {
   bool _hata = false;
   bool _oturumKelime = false;
   bool _bitisIsleniyor = false;
+  bool _dinliyor = false; // bu oturum için "listening" geldi mi
+  String _oturumBasi = ''; // oturum başlarken birikmiş metin
+  String _sonOturum = ''; // biten son oturumun metni
 
   @override
   void initState() {
@@ -3508,7 +3574,8 @@ class _SesPenceresiState extends State<SesPenceresi> {
     if (_kapandi || !mounted || _bitisIsleniyor) return;
     _bitisIsleniyor = true;
     if (_gecici.trim().isNotEmpty) {
-      _biriken = _birles(_biriken, _gecici.trim());
+      _sonOturum = _gecici.trim();
+      _biriken = _birles(_oturumBasi, _sonOturum);
       _gecici = '';
       _oturumKelime = true;
     }
@@ -3522,19 +3589,38 @@ class _SesPenceresiState extends State<SesPenceresi> {
       return;
     }
     setState(() => _mesaj = 'Devam edebilirsin. Bitirince "Bitti"ye dokun.');
-    Future<void>.delayed(const Duration(milliseconds: 200), _dinle);
+    Future<void>.delayed(const Duration(milliseconds: 300), _dinle);
   }
 
   void _sonuc(SpeechRecognitionResult r) {
     if (!mounted || _kapandi) return;
     final w = r.recognizedWords.trim();
+    // Önceki oturumun sonucu yeni oturumda tekrar geldiyse yazma
+    if (!_dinliyor && w.isNotEmpty && w == _sonOturum) return;
+    if (_bitisIsleniyor) {
+      // Oturum kapandıktan sonra gelen kesin sonuç: ekleme, yerine koy
+      if (!r.finalResult || w.isEmpty) return;
+      _sonOturum = w;
+      _oturumKelime = true;
+      setState(() {
+        _biriken = _birles(_oturumBasi, w);
+        _metin = _biriken;
+      });
+      if (_hata) {
+        _hata = false;
+        _bitisIsleniyor = false;
+        _oturumBitti();
+      }
+      return;
+    }
     if (w.isNotEmpty) _oturumKelime = true;
     setState(() {
       _gecici = w;
-      _metin = _birles(_biriken, w);
+      _metin = _birles(_oturumBasi, w);
     });
     if (r.finalResult) {
-      _biriken = _birles(_biriken, w);
+      _biriken = _birles(_oturumBasi, w);
+      _sonOturum = w;
       _gecici = '';
       setState(() => _metin = _biriken);
       _oturumBitti();
@@ -3545,6 +3631,8 @@ class _SesPenceresiState extends State<SesPenceresi> {
     if (!mounted || _kapandi) return;
     _bitisIsleniyor = false;
     _oturumKelime = false;
+    _dinliyor = false;
+    _oturumBasi = _biriken;
     try {
       await _sp.listen(
         onResult: _sonuc,
@@ -3568,26 +3656,35 @@ class _SesPenceresiState extends State<SesPenceresi> {
       _metin = '';
       _biriken = '';
       _gecici = '';
+      _oturumBasi = '';
+      _sonOturum = '';
       _mesaj = 'Hazırlanıyor…';
     });
+    void durum(String s) {
+      if (s == 'listening') _dinliyor = true;
+      // Yeni oturum başlamadan gelen "bitti", önceki oturuma aittir
+      if ((s == 'done' || s == 'notListening') && _dinliyor) _oturumBitti();
+    }
+
+    void hata(SpeechRecognitionError e) {
+      final m = e.errorMsg.toLowerCase();
+      if (m.contains('network') || m.contains('server')) {
+        _basarisiz('İnternete ulaşamadım. Bağlantını kontrol edip tekrar dene.');
+      } else if (m.contains('permission')) {
+        _basarisiz('Mikrofon izni yok. Telefon ayarlarından izin ver.');
+      } else if (m.contains('language')) {
+        _basarisiz('Telefonda Türkçe ses tanıma yüklü değil.');
+      } else {
+        _oturumBitti();
+      }
+    }
+
     bool ok = false;
     try {
-      ok = await _sp.initialize(
-        onStatus: (s) {
-          if (s == 'done' || s == 'notListening') _oturumBitti();
-        },
-        onError: (e) {
-          final m = e.errorMsg.toLowerCase();
-          if (m.contains('permission') ||
-              m.contains('network') ||
-              m.contains('server') ||
-              m.contains('language')) {
-            _basarisiz('Anlayamadım. Tekrar dene.');
-          } else {
-            _oturumBitti();
-          }
-        },
-      );
+      ok = await _sp.initialize(onStatus: durum, onError: hata);
+      // Paket ilk açılıştan sonra yeni dinleyicileri almıyor: elle bağla
+      _sp.statusListener = durum;
+      _sp.errorListener = hata;
     } catch (_) {
       ok = false;
     }
@@ -3759,11 +3856,13 @@ class _DuzenlePenceresiState extends State<DuzenlePenceresi> {
     final ilk = DateTime(bugun.year, bugun.month, bugun.day);
     var baslangic = DateTime(_zaman.year, _zaman.month, _zaman.day);
     if (baslangic.isBefore(ilk)) baslangic = ilk;
+    final sonGun = DateTime(bugun.year + 3, 12, 31);
+    if (baslangic.isAfter(sonGun)) baslangic = sonGun;
     final d = await showDatePicker(
       context: context,
       initialDate: baslangic,
       firstDate: ilk,
-      lastDate: DateTime(bugun.year + 3, 12, 31),
+      lastDate: sonGun,
       helpText: 'Hangi gün?',
       cancelText: 'Vazgeç',
       confirmText: 'Tamam',
@@ -3911,9 +4010,16 @@ class _DuzenlePenceresiState extends State<DuzenlePenceresi> {
                     flex: 2,
                     child: FilledButton(
                       onPressed: gecerli
-                          ? () => Navigator.of(context).pop(
+                          ? () {
+                              // Pencere açıkken saat geçmiş olabilir
+                              if (!_zaman.isAfter(DateTime.now())) {
+                                setState(() {});
+                                return;
+                              }
+                              Navigator.of(context).pop(
                                 Taslak(_c.text.trim(), _zaman, _erken),
-                              )
+                              );
+                            }
                           : null,
                       child: const Text('Kaydet'),
                     ),
@@ -4117,6 +4223,7 @@ class _KurulumPenceresiState extends State<KurulumPenceresi>
                       ],
                     ),
                   );
+                  await alarmDurdur(999998);
                 },
               ),
             ),
