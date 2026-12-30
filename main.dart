@@ -737,7 +737,9 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
             for (int k = j + 1; k < n && k <= j + 2; k++) {
               if (used[k] || !RegExp(r'^20\d\d$').hasMatch(w[k])) continue;
               if (k == j + 2 && !used[j + 1]) break;
-              if (k + 1 < n && _sayiDegil.contains(w[k + 1])) break; // "2050 lira"
+              if (k + 1 < n && w[k + 1] != 'saat' && _sayiDegil.contains(w[k + 1])) {
+                break;
+              } // "2050 lira"
               yil = int.parse(w[k]);
               used[k] = true;
               if (k + 1 < n && glue[k + 1]) used[k + 1] = true;
