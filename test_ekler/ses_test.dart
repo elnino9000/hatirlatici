@@ -120,6 +120,22 @@ void main() {
     expect(sonuc, 'ekmek al süt götür');
   });
 
+  testWidgets('sayı düzgün yazılır, susunca hızla kendiliğinden kaydeder', (t) async {
+    await _ac(t);
+    await _soyle(t, ['deneme 120.000 18 TL']);
+    expect(find.text('deneme 120.018 TL'), findsOneWidget);
+    await t.pump(const Duration(seconds: 2));
+    expect(cagrilar.where((c) => c.method == 'stop'), isNotEmpty);
+    await _gonder(t, 'notifyStatus', 'notListening');
+    await _soyle(t, ['deneme 120.000 18 TL', 'deneme 120018 TL'], son: true);
+    await _gonder(t, 'notifyStatus', 'done');
+    for (int i = 0; i < 9; i++) {
+      await t.pump(const Duration(seconds: 1));
+    }
+    expect(sonuc, 'deneme 120.018 TL');
+    await _bitsin(t);
+  });
+
   testWidgets('yazıya dokununca düzeltilir', (t) async {
     await _ac(t);
     await _soyle(t, ['eymek al'], son: true);

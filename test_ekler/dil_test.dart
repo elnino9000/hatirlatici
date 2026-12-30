@@ -183,6 +183,26 @@ void main() {
     for (final c in ['yarın iki ekmek al', 'yarın bira al', 'yarın bir doktora git']) {
       expect(girdiCoz(c, now).first.saatVar, false, reason: c);
     }
+    const sayilar = {
+      'deneme 120.000 18 TL': 'deneme 120.018 TL',
+      'deneme 120000 18 TL': 'deneme 120.018 TL',
+      'deneme 120 bin 18 TL': 'deneme 120.018 TL',
+      'deneme 120.00018 TL': 'deneme 120.018 TL',
+      'deneme 120.000 18': 'deneme 120.018',
+      '3.000 200 50 lira borç': '3.250 lira borç',
+      '2 milyon 500 bin TL': '2.500.000 TL',
+      'Ahmet 5000 200 TL Mehmet 7.000 30 TL': 'Ahmet 5.200 TL Mehmet 7.030 TL',
+      // dokunulmaması gerekenler
+      'deneme 120.018 TL': 'deneme 120.018 TL',
+      '5 bin lira kira': '5 bin lira kira',
+      '1000 5 kilo un': '1000 5 kilo un',
+      'masa 5 200 TL': 'masa 5 200 TL',
+      '1250 50 TL': '1250 50 TL',
+      '0532 100 20 30': '0532 100 20 30',
+      "yarın saat 9 30'da": "yarın saat 9 30'da",
+      'fatura 1.250,50 TL': 'fatura 1.250,50 TL',
+    };
+    sayilar.forEach((a, b) => expect(sayiDuzelt(a), b, reason: a));
     expect(girdiCoz(' , ', now).length, 1);
     expect(notTemizle('Not defteri al'), 'Not defteri al');
   });

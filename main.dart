@@ -1557,6 +1557,49 @@ final RegExp _ayiranlar =
 // Tek cümlede birden çok iş varsa ayırır:
 // "yarın 9'da bankaya git ve akşam 6'da market" -> iki ayrı girdi
 // Ses tanıma "on üç bin on dokuz"u "13.00019" veya "13000 19" diye yazabiliyor -> 13.019
+final RegExp _sayiDizisi = RegExp(
+    r'(?<![\d.,:])((?:\d{1,3}(?:\.\d{3})+|\d+)(?:\s+(?:bin|milyon)(?![a-zçğıöşü]))?'
+    r'(?:\s+(?:\d{1,3}(?:\.\d{3})+|\d+)(?:\s+(?:bin|milyon)(?![a-zçğıöşü]))?)+)'
+    r'(?=\s*(?:tl(?![a-zçğıöşü])|lira|₺|[.!?]?\s*$))',
+    caseSensitive: false);
+
+String _noktali(int v) {
+  final s = v.toString();
+  final o = StringBuffer();
+  for (int i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) o.write('.');
+    o.write(s[i]);
+  }
+  return o.toString();
+}
+
+// Ses tanıma tek sayıyı parçalı yazabiliyor: "120.000 18 TL" -> "120.018 TL",
+// "3.000 200 50 lira" -> "3.250 lira", "120 bin 18 TL" -> "120.018 TL".
+// Bir parça, öncekinin sondaki sıfırlarına sığıyorsa aynı sayının devamıdır.
+String _parcaliSayi(String t) => t.replaceAllMapped(_sayiDizisi, (m) {
+      final ham = m[1]!;
+      final parca = <int>[];
+      for (final x in RegExp(r'([\d.]+)(?:\s+(bin|milyon))?', caseSensitive: false)
+          .allMatches(ham)) {
+        final rakam = x[1]!.replaceAll('.', '');
+        if (rakam.length > 12 || (rakam.length > 1 && rakam[0] == '0')) return ham;
+        final kat = x[2]?.toLowerCase();
+        parca.add(int.parse(rakam) *
+            (kat == 'bin' ? 1000 : (kat == 'milyon' ? 1000000 : 1)));
+      }
+      var top = parca.first;
+      if (top < 1000) return ham;
+      for (final v in parca.skip(1)) {
+        var bosluk = 1;
+        while (top % (bosluk * 10) == 0) {
+          bosluk *= 10;
+        }
+        if (v == 0 || v >= bosluk) return ham;
+        top += v;
+      }
+      return _noktali(top);
+    });
+
 String sayiDuzelt(String t) {
   String bas(int a, int b) {
     final v = a * 1000 + b;
@@ -1571,9 +1614,7 @@ String sayiDuzelt(String t) {
 
   t = t.replaceAllMapped(RegExp(r'(?<![\d.,])(\d{1,3})\.000(\d{1,3})(?![\d])'),
       (m) => bas(int.parse(m[1]!), int.parse(m[2]!)));
-  t = t.replaceAllMapped(RegExp(r'(?<![\d.,])(\d{1,3})000\s+(\d{1,3})(?=\s*(?:tl|lira|₺))', caseSensitive: false),
-      (m) => bas(int.parse(m[1]!), int.parse(m[2]!)));
-  return t;
+  return _parcaliSayi(t);
 }
 
 List<Girdi> girdiCoz(String raw, DateTime now) {
@@ -1981,11 +2022,20 @@ class _AnaSayfaState extends State<AnaSayfa>
         return;
       }
     } catch (_) {}
+    _mikrofonHazirla();
     final sp = await SharedPreferences.getInstance();
     if (!(sp.getBool('kurulum_gosterildi') ?? false)) {
       await sp.setBool('kurulum_gosterildi', true);
       if (mounted) _kurulumAc();
     }
+  }
+
+  // İzin zaten verildiyse ses tanımayı önden hazırla: mikrofon hemen açılsın
+  Future<void> _mikrofonHazirla() async {
+    try {
+      final sp = stt.SpeechToText();
+      if (await sp.hasPermission) await sp.initialize();
+    } catch (_) {}
   }
 
   Future<void> _yukle() async {
@@ -3692,10 +3742,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
   String _biriken = '';
   String _gecici = '';
   String _mesaj = 'Hazırlanıyor…';
-  // Paket, telefonun diliyle birebir aynı dil kodunu tanıyıcıya iletmiyor; o
-  // zaman Google'ın kendi ses dili (başka dil olabilir) kullanılıyor. Küçük
-  // harfli yazım Türkçenin açıkça istenmesini sağlar.
-  String? _loc = 'tr_tr';
+  String? _loc = 'tr_TR';
   double _seviye = 0;
   bool _kapandi = false;
   bool _hata = false;
@@ -3706,6 +3753,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
   String _sonOturum = ''; // biten son oturumun metni
   bool _kesinGeldi = true; // bu oturumun kesin (düzeltilmiş) metni geldi mi
   bool _bitiriliyor = false;
+  Timer? _sus; // sessizlik sayacı
   bool _duzenliyor = false;
   bool _dilDenendi = false;
   String _duzeltmeOncesi = '';
@@ -3726,6 +3774,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
     try {
       _sp.cancel();
     } catch (_) {}
+    _sus?.cancel();
     _c.dispose();
     super.dispose();
   }
@@ -3755,25 +3804,60 @@ class _SesPenceresiState extends State<SesPenceresi> {
     try {
       _sp.stop();
     } catch (_) {}
-    Future<void>.delayed(const Duration(seconds: 2), _kapat);
+    _sus?.cancel();
+    _sus = Timer(const Duration(milliseconds: 1500), _kapat);
+  }
+
+  // Son kelimeden sonra kısa bir sessizlik olunca oturumu bitir ki telefon
+  // düzeltilmiş metni hemen versin
+  void _sessizlikBekle() {
+    _sus?.cancel();
+    _sus = Timer(const Duration(milliseconds: 1800), () {
+      if (_kapandi || _bitiriliyor || _duzenliyor) return;
+      try {
+        _sp.stop();
+      } catch (_) {}
+    });
+  }
+
+  // Metin hazır, yeni söz gelmiyorsa kendiliğinden kaydet
+  void _otomatikKapat() {
+    _sus?.cancel();
+    _sus = Timer(Duration(seconds: _secenekler.isEmpty ? 4 : 7), () {
+      if (!_bitiriliyor && !_duzenliyor) _kapat();
+    });
+  }
+
+  // Yeniden dinlemeden önce, yoldaki kesin sonucu en çok 1,2 saniye bekle
+  Future<void> _yenidenDinle() async {
+    for (int i = 0; i < 12 && !_kesinGeldi; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    await _dinle();
   }
 
   void _kapat() {
     if (_kapandi) return;
     _kapandi = true;
+    _sus?.cancel();
     try {
       _sp.stop();
     } catch (_) {}
-    final son = _metin.trim();
+    final son = _yazi.trim();
     if (mounted) Navigator.of(context).pop(_soz.uygula(son));
   }
+
+  // Parçalı gelen sayılar ekranda da düzgün görünsün
+  String get _yazi => sayiDuzelt(_metin);
 
   void _duzeltmeyeBasla() {
     if (_kapandi || _bitiriliyor || _duzenliyor || _metin.trim().isEmpty) return;
     try {
       _sp.cancel();
     } catch (_) {}
-    _duzeltmeOncesi = _metin.trim();
+    _sus?.cancel();
+    _duzeltmeOncesi = _yazi.trim();
     _c.text = _duzeltmeOncesi;
     _c.selection = TextSelection.collapsed(offset: _c.text.length);
     setState(() {
@@ -3798,7 +3882,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
     final adaylar = <String>[];
     final gorulen = <String>{};
     for (final a in r.alternates) {
-      final t = a.recognizedWords.trim();
+      final t = sayiDuzelt(a.recognizedWords.trim());
       if (t.isNotEmpty && gorulen.add(_kelimeler(t).join(' '))) adaylar.add(t);
     }
     if (adaylar.isEmpty) return;
@@ -3825,6 +3909,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
       _metin = _biriken;
       _secenekler = [];
     });
+    _otomatikKapat();
     if (_soz.ogren(eski, _metin)) _soz.kaydet();
   }
 
@@ -3863,7 +3948,8 @@ class _SesPenceresiState extends State<SesPenceresi> {
       return;
     }
     setState(() => _mesaj = 'Devam et ya da "Bitti"ye dokun. Yanlışsa yazıya dokun.');
-    Future<void>.delayed(const Duration(milliseconds: 300), _dinle);
+    _sus?.cancel();
+    _yenidenDinle();
   }
 
   void _sonuc(SpeechRecognitionResult r) {
@@ -3895,6 +3981,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
       return;
     }
     if (w.isEmpty) return;
+    _sessizlikBekle();
     _oturumKelime = true;
     _kesinGeldi = false;
     setState(() {
@@ -3911,6 +3998,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
     _dinliyor = false;
     _kesinGeldi = true;
     _oturumBasi = _biriken;
+    if (_biriken.isNotEmpty) _otomatikKapat();
     try {
       await _sp.listen(
         onResult: _sonuc,
@@ -3969,7 +4057,8 @@ class _SesPenceresiState extends State<SesPenceresi> {
       }
     }
 
-    _soz = await KonusmaSozlugu.yukle();
+    // Mikrofonu bekletmemek için sözlük arkadan yüklensin
+    KonusmaSozlugu.yukle().then((v) => _soz = v);
     bool ok = false;
     try {
       ok = await _sp.initialize(onStatus: durum, onError: hata);
@@ -4044,7 +4133,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
                       behavior: HitTestBehavior.opaque,
                       onTap: _duzeltmeyeBasla,
                       child: Text(
-                        _metin,
+                        _yazi,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                             fontSize: 22, fontWeight: FontWeight.w600),
