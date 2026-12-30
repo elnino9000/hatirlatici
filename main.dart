@@ -1736,6 +1736,10 @@ bool gecmisMi(String metin) {
       .hasMatch(low)) {
     return true;
   }
+  // "toplantı yarın 15.30'a alındı": fiil geçmiş ama iş gelecekte
+  if (RegExp(r'(?<![a-zçğıöşü])(yarın|öbür|haftaya|gelecek|önümüzdeki|sonra)').hasMatch(low)) {
+    return false;
+  }
   return _gecmisFiil.hasMatch(low);
 }
 
