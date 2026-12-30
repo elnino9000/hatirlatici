@@ -100,6 +100,7 @@ jobs:
           cp android_ekler/HizliWidget.kt $d/HizliWidget.kt
           cp android_ekler/NotWidget.kt $d/NotWidget.kt
           cp android_ekler/NotServis.kt $d/NotServis.kt
+          cp android_ekler/SesTanima.kt $d/SesTanima.kt
           find android/app/src/main -name 'MainActivity.java' -delete
           cp -r android_ekler/res/. android/app/src/main/res/
       - run: flutter pub get

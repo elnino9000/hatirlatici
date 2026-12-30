@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var kanal: MethodChannel? = null
+    private var ses: SesTanima? = null
     private var bekliyor = false
     private var notlarBekliyor = false
 
@@ -28,6 +29,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ses = SesTanima(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         val k = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hatirlatici/hizli")
         k.setMethodCallHandler { call, result ->
             if (call.method == "sesliMi") {
@@ -46,6 +48,12 @@ class MainActivity : FlutterActivity() {
             }
         }
         kanal = k
+    }
+
+    override fun onDestroy() {
+        ses?.kapat()
+        ses = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

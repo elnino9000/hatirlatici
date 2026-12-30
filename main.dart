@@ -10,8 +10,6 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:speech_to_text/speech_recognition_error.dart';
-import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -1707,8 +1705,9 @@ const Set<String> _temelSozler = {
 class KonusmaSozlugu {
   static const _k = 'konusma_duzeltme_v1';
   final Set<String> sozler;
+  final List<String> ipucu; // ses motoruna verilecek kullanıcı sözcükleri
   final Map<String, List<dynamic>> duzeltme; // yanlış -> [doğru, kaç kez]
-  KonusmaSozlugu(this.sozler, this.duzeltme);
+  KonusmaSozlugu(this.sozler, this.ipucu, this.duzeltme);
 
   factory KonusmaSozlugu.metinlerden(
       Iterable<String> metinler, Map<String, List<dynamic>> duzeltme) {
@@ -1720,16 +1719,18 @@ class KonusmaSozlugu {
       ..._gunler.map((e) => e.key),
       ..._aylar.map((e) => e.key),
     };
+    final ipucu = <String>{'hatırlat', 'alarm kur', 'not al'};
     for (final m in metinler) {
       for (final x in m.split(RegExp(r"[^A-Za-zÇĞİÖŞÜçğıöşüâîû]+"))) {
         if (x.length < 3) continue;
         sozler.add(trLower(x));
+        if (ipucu.length < 100) ipucu.add(x);
       }
     }
     for (final d in duzeltme.values) {
       sozler.add(d[0] as String);
     }
-    return KonusmaSozlugu(sozler, duzeltme);
+    return KonusmaSozlugu(sozler, ipucu.toList(), duzeltme);
   }
 
   static Future<KonusmaSozlugu> yukle() async {
@@ -3727,6 +3728,86 @@ class _AnaSayfaState extends State<AnaSayfa>
   }
 }
 
+// ---------------------------------------------------------------- ses motoru
+
+class Duyum {
+  final List<String> adaylar;
+  final bool son;
+  Duyum(this.adaylar, this.son);
+  String get ilk => adaylar.isEmpty ? '' : adaylar.first.trim();
+}
+
+class Motor {
+  final String id; // boş: telefonun varsayılanı
+  final String ad;
+  const Motor(this.id, this.ad);
+}
+
+/// android_ekler/SesTanima.kt ile konuşur
+class SesMotoru {
+  static const kanal = MethodChannel('hatirlatici/ses');
+  static int _sayac = 0;
+  int _no = 0;
+  void Function()? onBasladi;
+  void Function(Duyum)? onDuyum;
+  void Function(String)? onHata;
+  void Function(double)? onSeviye;
+
+  void bagla() {
+    kanal.setMethodCallHandler((c) async {
+      final m = c.arguments as Map;
+      if (m['no'] != _no) return;
+      final v = m['veri'];
+      switch (c.method) {
+        case 'basladi':
+          onBasladi?.call();
+          break;
+        case 'taslak':
+          onDuyum?.call(Duyum((v as List).cast<String>(), false));
+          break;
+        case 'kesin':
+          onDuyum?.call(Duyum((v as List).cast<String>(), true));
+          break;
+        case 'hata':
+          onHata?.call(v as String);
+          break;
+        case 'seviye':
+          onSeviye?.call((v as num).toDouble());
+          break;
+      }
+    });
+  }
+
+  Future<List<Motor>> motorlar() async {
+    final l = <Motor>[];
+    try {
+      final r = await kanal.invokeMethod<List<dynamic>>('motorlar') ?? [];
+      for (final e in r) {
+        l.add(Motor((e as Map)['id'] as String, e['ad'] as String));
+      }
+    } catch (_) {}
+    return [...l, const Motor('', 'Telefonun varsayılanı')];
+  }
+
+  Future<void> dinle(String motor, List<String> ipucu) async {
+    _no = ++_sayac;
+    await kanal.invokeMethod('dinle', {'motor': motor, 'ipucu': ipucu, 'no': _no});
+  }
+
+  Future<void> dur() async {
+    try {
+      await kanal.invokeMethod('dur');
+    } catch (_) {}
+  }
+
+  Future<void> iptal() async {
+    _no = 0;
+    try {
+      await kanal.invokeMethod('iptal');
+    } catch (_) {}
+  }
+}
+
 // ---------------------------------------------------------------- ses penceresi
 
 class SesPenceresi extends StatefulWidget {
@@ -3737,12 +3818,15 @@ class SesPenceresi extends StatefulWidget {
 }
 
 class _SesPenceresiState extends State<SesPenceresi> {
-  final stt.SpeechToText _sp = stt.SpeechToText();
+  final SesMotoru _sp = SesMotoru();
+  List<Motor> _motorlar = const [Motor('', 'Telefonun varsayılanı')];
+  int _motor = 0;
+  int _denenen = 1;
+  static const _kMotor = 'ses_motoru_v1';
   String _metin = '';
   String _biriken = '';
   String _gecici = '';
   String _mesaj = 'Hazırlanıyor…';
-  String? _loc = 'tr_TR';
   double _seviye = 0;
   bool _kapandi = false;
   bool _hata = false;
@@ -3757,8 +3841,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
   bool _duzenliyor = false;
   bool _klavye = false; // klavyenin kendi mikrofonuyla yazma
   bool _hazir = false;
-  static const _kYontem = 'ses_yontemi_v1';
-  bool _dilDenendi = false;
+  static const _kYontem = 'ses_yontemi_v2';
   String _duzeltmeOncesi = '';
   String _secenekBasi = '';
   List<String> _secenekler = [];
@@ -3775,7 +3858,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
   void dispose() {
     _kapandi = true;
     try {
-      _sp.cancel();
+      _sp.iptal();
     } catch (_) {}
     _sus?.cancel();
     _c.dispose();
@@ -3805,7 +3888,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
       _mesaj = 'Toparlıyorum…';
     });
     try {
-      _sp.stop();
+      _sp.dur();
     } catch (_) {}
     _sus?.cancel();
     _sus = Timer(const Duration(milliseconds: 1500), _kapat);
@@ -3817,9 +3900,11 @@ class _SesPenceresiState extends State<SesPenceresi> {
     _sus?.cancel();
     _sus = Timer(const Duration(milliseconds: 1800), () {
       if (_kapandi || _bitiriliyor || _duzenliyor) return;
-      try {
-        _sp.stop();
-      } catch (_) {}
+      _sp.dur();
+      // Motor kesin sonucu hiç vermezse eldeki taslakla sürdür
+      _sus = Timer(const Duration(milliseconds: 2500), () {
+        if (!_kesinGeldi) _oturumBitti();
+      });
     });
   }
 
@@ -3845,7 +3930,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
     _kapandi = true;
     _sus?.cancel();
     try {
-      _sp.stop();
+      _sp.dur();
     } catch (_) {}
     final son = _yazi.trim();
     if (mounted) Navigator.of(context).pop(_soz.uygula(son));
@@ -3857,7 +3942,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
   void _duzeltmeyeBasla() {
     if (_kapandi || _bitiriliyor || _duzenliyor || _metin.trim().isEmpty) return;
     try {
-      _sp.cancel();
+      _sp.iptal();
     } catch (_) {}
     _sus?.cancel();
     _duzeltmeOncesi = _yazi.trim();
@@ -3875,10 +3960,10 @@ class _SesPenceresiState extends State<SesPenceresi> {
   // Klavyenin mikrofonu (SwiftKey, Gboard...) uygulamanınkinden iyi olabilir:
   // hangisi seçildiyse sonraki açılışta da o gelir.
   Future<void> _yontemOku() async {
-    var klavye = true;
+    var klavye = false;
     try {
       final p = await SharedPreferences.getInstance();
-      klavye = (p.getString(_kYontem) ?? 'klavye') == 'klavye';
+      klavye = (p.getString(_kYontem) ?? 'mikrofon') == 'klavye';
     } catch (_) {}
     if (!mounted || _kapandi) return;
     _yontemUygula(klavye);
@@ -3888,7 +3973,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
     _sus?.cancel();
     if (klavye) {
       try {
-        _sp.cancel();
+        _sp.iptal();
       } catch (_) {}
       _duzeltmeOncesi = '';
       _c.text = _yazi.trim();
@@ -3906,6 +3991,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
         _hazir = true;
         _klavye = false;
         _duzenliyor = false;
+        _denenen = 1;
       });
       _basla();
     }
@@ -3930,16 +4016,17 @@ class _SesPenceresiState extends State<SesPenceresi> {
   }
 
   // Kesin sonuçtaki adaylardan en uygununu al, diğerlerini seçenek göster
-  void _kesinIsle(SpeechRecognitionResult r) {
+  void _kesinIsle(Duyum r) {
     final adaylar = <String>[];
     final gorulen = <String>{};
-    for (final a in r.alternates) {
-      final t = sayiDuzelt(a.recognizedWords.trim());
+    for (final a in r.adaylar) {
+      // biçimleme cümle sonuna nokta koyabiliyor
+      final t = sayiDuzelt(a.trim().replaceFirst(RegExp(r'[.,;]+$'), ''));
       if (t.isNotEmpty && gorulen.add(_kelimeler(t).join(' '))) adaylar.add(t);
     }
     if (adaylar.isEmpty) return;
     final secilen = _soz.uygula(_soz.sec(adaylar, DateTime.now()));
-    _sonOturum = r.recognizedWords.trim();
+    _sonOturum = r.ilk;
     _oturumKelime = true;
     _kesinGeldi = true;
     _gecici = '';
@@ -4004,13 +4091,13 @@ class _SesPenceresiState extends State<SesPenceresi> {
     _yenidenDinle();
   }
 
-  void _sonuc(SpeechRecognitionResult r) {
+  void _sonuc(Duyum r) {
     if (!mounted || _kapandi || _duzenliyor) return;
-    final w = r.recognizedWords.trim();
+    final w = r.ilk;
     // Önceki oturumun sonucu yeni oturumda tekrar geldiyse yazma
     if (!_dinliyor && _kesinGeldi && w.isNotEmpty && w == _sonOturum) return;
     if (_bitiriliyor) {
-      if (r.finalResult) {
+      if (r.son) {
         if (w.isNotEmpty) _kesinIsle(r);
         _kapat();
       }
@@ -4018,7 +4105,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
     }
     if (_bitisIsleniyor) {
       // Oturum kapandıktan sonra gelen kesin sonuç: ekleme, yerine koy
-      if (!r.finalResult || w.isEmpty) return;
+      if (!r.son || w.isEmpty) return;
       _kesinIsle(r);
       if (_hata) {
         _hata = false;
@@ -4027,7 +4114,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
       }
       return;
     }
-    if (r.finalResult) {
+    if (r.son) {
       if (w.isNotEmpty) _kesinIsle(r);
       _oturumBitti();
       return;
@@ -4052,21 +4139,37 @@ class _SesPenceresiState extends State<SesPenceresi> {
     _oturumBasi = _biriken;
     if (_biriken.isNotEmpty) _otomatikKapat();
     try {
-      await _sp.listen(
-        onResult: _sonuc,
-        listenOptions: stt.SpeechListenOptions(
-          localeId: _loc,
-          listenFor: const Duration(minutes: 3),
-          pauseFor: const Duration(seconds: 10),
-          listenMode: stt.ListenMode.dictation,
-        ),
-        onSoundLevelChange: (double v) {
-          if (mounted && !_kapandi) setState(() => _seviye = v);
-        },
-      );
+      await _sp.dinle(_motorlar[_motor].id, _soz.ipucu);
     } catch (_) {
-      _oturumBitti();
+      if (!_sonrakiMotor()) _oturumBitti();
     }
+  }
+
+  // Seçili motor hiç çalışmıyorsa sıradakini dene
+  bool _sonrakiMotor() {
+    if (_metin.isNotEmpty || _denenen >= _motorlar.length) return false;
+    if (_kapandi || _duzenliyor || !mounted) return false;
+    _denenen++;
+    setState(() => _motor = (_motor + 1) % _motorlar.length);
+    Future<void>.delayed(const Duration(milliseconds: 200), _dinle);
+    return true;
+  }
+
+  Future<void> _motorDegistir() async {
+    if (_kapandi || _bitiriliyor || _motorlar.length < 2) return;
+    HapticFeedback.selectionClick();
+    _sus?.cancel();
+    await _sp.iptal();
+    if (!mounted) return;
+    setState(() {
+      _motor = (_motor + 1) % _motorlar.length;
+      _denenen = _motorlar.length; // elle seçilen motorda kal
+    });
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString(_kMotor, _motorlar[_motor].id);
+    } catch (_) {}
+    _basla();
   }
 
   Future<void> _basla() async {
@@ -4080,43 +4183,51 @@ class _SesPenceresiState extends State<SesPenceresi> {
       _sonOturum = '';
       _mesaj = 'Hazırlanıyor…';
     });
-    void durum(String s) {
-      if (s == 'listening') {
-        _dinliyor = true;
-        // Mikrofon gerçekten açılınca söyle ki cümlenin başı kaybolmasın
-        if (mounted && !_kapandi && !_duzenliyor && _metin.isEmpty) {
-          setState(() => _mesaj = 'Dinliyorum… konuş');
-        }
+    _sp.onBasladi = () {
+      _dinliyor = true;
+      // Mikrofon gerçekten açılınca söyle ki cümlenin başı kaybolmasın
+      if (mounted && !_kapandi && !_duzenliyor && _metin.isEmpty) {
+        setState(() => _mesaj = 'Dinliyorum… konuş');
       }
-      // Yeni oturum başlamadan gelen "bitti", önceki oturuma aittir
-      if ((s == 'done' || s == 'notListening') && _dinliyor) _oturumBitti();
-    }
-
-    void hata(SpeechRecognitionError e) {
-      final m = e.errorMsg.toLowerCase();
-      if (m.contains('network') || m.contains('server')) {
+    };
+    _sp.onDuyum = _sonuc;
+    _sp.onSeviye = (v) {
+      if (mounted && !_kapandi && !_duzenliyor) setState(() => _seviye = v);
+    };
+    _sp.onHata = (m) {
+      if (_kapandi || !mounted || _duzenliyor) return;
+      if (_bitiriliyor) {
+        _kapat();
+        return;
+      }
+      if (m == 'no_match' || m == 'speech_timeout') {
+        _oturumBitti();
+      } else if (m != 'network' && _sonrakiMotor()) {
+        return;
+      } else if (m == 'network') {
         _basarisiz('İnternete ulaşamadım. Bağlantını kontrol edip tekrar dene.');
-      } else if (m.contains('permission')) {
-        _basarisiz('Mikrofon izni yok. Telefon ayarlarından izin ver.');
-      } else if (m.contains('language') && _loc != null && !_dilDenendi) {
-        _dilDenendi = true;
-        _loc = null;
-        Future<void>.delayed(const Duration(milliseconds: 300), _dinle);
-      } else if (m.contains('language')) {
-        _basarisiz('Telefonda Türkçe ses tanıma yüklü değil.');
+      } else if (m == 'permission') {
+        _basarisiz('Google uygulamasına mikrofon izni ver ya da ses motorunu değiştir.');
+      } else if (m == 'language') {
+        _basarisiz('Bu ses motorunda Türkçe yok. Aşağıdan motoru değiştir.');
       } else {
         _oturumBitti();
       }
-    }
-
+    };
+    _sp.bagla();
     // Mikrofonu bekletmemek için sözlük arkadan yüklensin
     KonusmaSozlugu.yukle().then((v) => _soz = v);
     bool ok = false;
     try {
-      ok = await _sp.initialize(onStatus: durum, onError: hata);
-      // Paket ilk açılıştan sonra yeni dinleyicileri almıyor: elle bağla
-      _sp.statusListener = durum;
-      _sp.errorListener = hata;
+      // Mikrofon izni bu paketle istenir
+      ok = await stt.SpeechToText().initialize();
+      if (_motorlar.length < 2) {
+        final l = await _sp.motorlar();
+        final p = await SharedPreferences.getInstance();
+        final i = l.indexWhere((e) => e.id == p.getString(_kMotor));
+        _motorlar = l;
+        _motor = i < 0 ? 0 : i;
+      }
     } catch (_) {
       ok = false;
     }
@@ -4206,19 +4317,26 @@ class _SesPenceresiState extends State<SesPenceresi> {
                         fontSize: 15,
                         fontWeight: FontWeight.w700)),
               ),
-            if (_hazir)
+            if (_hazir && (_klavye || !_duzenliyor))
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: TextButton.icon(
-                  icon: Icon(_klavye ? Icons.mic : Icons.keyboard_voice_outlined,
+                  icon: Icon(_klavye ? Icons.mic : Icons.keyboard_outlined,
                       size: 20),
                   label: Text(
                       _klavye
                           ? 'Uygulamanın mikrofonunu kullan'
-                          : 'Klavyenin mikrofonunu kullan',
+                          : 'Klavyeyle yaz',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   onPressed: () => _yontemDegistir(!_klavye),
                 ),
+              ),
+            if (_hazir && !_duzenliyor && _motorlar.length > 1)
+              TextButton(
+                onPressed: _motorDegistir,
+                child: Text('Ses motoru: ${_motorlar[_motor].ad} · Değiştir',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: cs.outline, fontSize: 13)),
               ),
             if (_secenekler.isNotEmpty) ...[
               const SizedBox(height: 12),
