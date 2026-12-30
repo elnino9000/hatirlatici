@@ -138,6 +138,9 @@ void main() {
     ['yarın iki ekmek al', 'ALARM[11-20 09:00] "İki ekmek al" kat=Alışveriş'],
     ['yarın bira al', 'ALARM[11-20 09:00] "Bira al"'],
     ['yarın biri gelecek hatırlat', 'ALARM[11-20 09:00] "Biri gelecek"'],
+    ["yarın 3'te kargo gelecek hatırlat", 'ALARM[11-20 15:00] "Kargo gelecek" kat=Kargo'],
+    ['gelecek cuma toplantı hatırlat', 'ALARM[11-20 09:00] "Toplantı" kat=Randevu'],
+    ['gelecek ay sigorta yenile hatırlat', 'ALARM[12-19 09:00] "Sigorta yenile" kat=Araç'],
     ['yarın 9 toplantı', 'ALARM[11-20 09:00] "Toplantı" kat=Randevu'],
     ['yarın 10 bankaya git', 'ALARM[11-20 10:00] "Bankaya git"'],
     ['akşam 8 ilaç al hatırlat', 'ALARM[11-19 20:00] "İlaç al" kat=Sağlık'],
@@ -176,6 +179,10 @@ void main() {
   test('ay sonu ve bozuk girdi', () {
     final p = parseTr('bir ay sonra kira', DateTime(2026, 12, 30, 12, 0));
     expect(p.when, DateTime(2027, 1, 30, 9, 0));
+    // adet ya da sözcük saat sanılmamalı: saat yoksa not olur
+    for (final c in ['yarın iki ekmek al', 'yarın bira al', 'yarın bir doktora git']) {
+      expect(girdiCoz(c, now).first.saatVar, false, reason: c);
+    }
     expect(girdiCoz(' , ', now).length, 1);
     expect(notTemizle('Not defteri al'), 'Not defteri al');
   });

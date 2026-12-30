@@ -796,7 +796,12 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
     } else if ((t == 'gelecek' || t == 'önümüzdeki') && nx(i) == 'hafta') {
       haftaya = true;
       used[i] = used[i + 1] = true;
-    } else if (t == 'gelecek' || t == 'önümüzdeki') {
+    } else if ((t == 'gelecek' || t == 'önümüzdeki') && nx(i) == 'ay') {
+      relMonths = 1;
+      used[i] = used[i + 1] = true;
+    } else if (t == 'önümüzdeki' ||
+        (t == 'gelecek' && _gunler.any((g) => nx(i).startsWith(g.key)))) {
+      // tek başına "gelecek" fiildir: "kargo gelecek"
       gelecek = true;
       used[i] = true;
     } else if (t == 'bu' &&
