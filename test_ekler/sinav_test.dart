@@ -164,6 +164,25 @@ void main() {
     expect(h.length, 0);
   });
 
+  test('birden çok iş ve saat', () {
+    final now = DateTime(2026, 12, 30, 23, 34);
+    const c = {
+      'yarın 16.00 da ve 18.00 de ilaç iç': '2026-12-31 16:00 İlaç iç | 2026-12-31 18:00 İlaç iç',
+      "yarın 9'da ilaç iç ve 20.00'de": '2026-12-31 09:00 İlaç iç | 2026-12-31 20:00 İlaç iç',
+      "yarın 13.00'te maliyeye git, cuma 20.50'de onuru ara": '2026-12-31 13:00 Maliyeye git | 2027-01-01 20:50 Onuru ara',
+      "Yarın saat 10'da bankaya git. Öğleden sonra 3'te kargoyu al.": '2026-12-31 10:00 Bankaya git | 2026-12-31 15:00 Kargoyu al',
+      "yarın 9'da bankaya git ayrıca ekmek al": '2026-12-31 09:00 Bankaya git | - Ekmek al',
+    };
+    final h = <String>[];
+    c.forEach((k, v) {
+      final x = girdiCoz(k, now).map((g) => '${f(g.zaman)} ${g.baslik}').join(' | ');
+      if (x != v) h.add('$k => $x (beklenen $v)');
+    });
+    // ignore: avoid_print
+    h.forEach((e) => print('NIYET $e'));
+    expect(h.length, 0);
+  });
+
   test('günlük konuşma', () {
     final now = DateTime(2026, 12, 30, 23, 34); // çarşamba
     const c = {
@@ -199,7 +218,6 @@ void main() {
       'pazar 12.00 kahvaltı': 'A 2027-01-03 12:00 Kahvaltı',
       'yarın 12\'de yemek': 'A 2026-12-31 12:00 Yemek',
       'yarın öğlen yarımda buluşma': 'A 2026-12-31 12:30 Buluşma',
-      'yarın 16.00 da ve 18.00 de ilaç iç': 'A 2026-12-31 16:00 İlaç iç',
       'hatırlat yarın akşam 8 çöpü çıkar': 'A 2026-12-31 20:00 Çöpü çıkar',
       'yarın saat 3\'te Ali ile buluşacağım': 'A 2026-12-31 15:00 Ali ile buluşacağım',
       'cumaya saat 10\'a randevu yaz': 'A 2027-01-01 10:00 Randevu',
@@ -228,6 +246,20 @@ void main() {
       'sabah kahvaltısı için peynir': 'N Sabah kahvaltısı için peynir',
       'gece lambası al': 'N Gece lambası al',
       'akşam yemeği malzemesi al': 'N Akşam yemeği malzemesi al',
+      'yarın akşam yemeği saat 8\'de': 'A 2026-12-31 20:00 Akşam yemeği',
+      'yarın akşam arabayı yıka hatırlat': 'A 2026-12-31 19:00 Arabayı yıka',
+      'yarın 9-10 arası doktor': 'A 2026-12-31 09:00 Doktor',
+      'yarın saat 14.00 ile 15.00 arasında kargo gelecek': 'A 2026-12-31 14:00 Kargo gelecek',
+      'öbür gün öğleden sonra saat 2 buçukta avukatla görüşme ekle': 'A 2027-01-01 14:30 Avukatla görüşme',
+      '3 Ocak pazar günü saat 19.00 maç': 'A 2027-01-03 19:00 Maç',
+      'pasaport randevusu 20 Ocak 09.15': 'A 2027-01-20 09:15 Pasaport randevusu',
+      'yarın 9.05\'te otobüs kalkıyor': 'A 2026-12-31 09:05 Otobüs kalkıyor',
+      'perşembe 14\'te sunum': 'A 2026-12-31 14:00 Sunum',
+      'önümüzdeki hafta cuma saat 16.00\'da teslimat': 'A 2027-01-08 16:00 Teslimat',
+      'iki saat sonra ilacımı içeceğim': 'A 2026-12-31 01:34 İlacımı içeceğim',
+      'kasayı dün teslim ettim': 'N Kasayı dün teslim ettim',
+      'yarın sabah namazına kalk 6.30': 'A 2026-12-31 06:30 Sabah namazına kalk',
+      'akşam 9\'a kadar ödemeyi gönder': 'A 2026-12-31 21:00 Ödemeyi gönder',
     };
     final h = <String>[];
     c.forEach((k, v) {

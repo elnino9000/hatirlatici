@@ -603,6 +603,9 @@ bool _bolumeUygun(String? bolum, int v) {
   return false;
 }
 
+final RegExp _bolumluAd = RegExp(
+    r'^(?:kahvaltı|yemeğ|lamba|namaz|krem|kıyafet|gazete|nöbet|vardiya|program|ezan|spor|haber|okul|mesai|kulüb|elbise|uyku|ilac|çay|gezme|gezi|ders|toplantı|servis|sefer|uçağ)(?:s?[ıiuü]|leri|ları)(?:n[ıiuüea]|n[dt][ae]n?)?$');
+
 bool _sonSaatYok = false;
 bool _sonKesin = false;
 
@@ -613,6 +616,10 @@ String _trNormalize(String raw) {
   t = t.replaceAllMapped(
       RegExp(r'(\d{1,2}(?:[.:]\d{2})?)\s+(de|da|te|ta|den|dan|e|a|ye|ya)(?=\s|$|[,.;])'),
       (m) => "${m[1]}'${m[2]}");
+  // "9 ile 10 arası", "9-10 arasında": başlangıç saati
+  t = t.replaceAllMapped(
+      RegExp(r"(\d{1,2}(?:[.:]\d{2})?)(?:'?[a-zçğıöşü]{1,3})?\s*(?:ile|ila|ve|-|–)\s*\d{1,2}(?:[.:]\d{2})?(?:'?[a-zçğıöşü]{1,3})?\s+aras[ıi](?:nda)?(?![a-zçğıöşü])"),
+      (m) => "${m[1]}'de");
   // "1,5 saat" / "1.5 saat" -> "1 buçuk saat"
   t = t.replaceAllMapped(RegExp(r'(?<![\d.,])(\d{1,2})[.,]5\s+(?=(?:saat|gün|hafta|ay)\s)'),
       (m) => '${m[1]} buçuk ');
@@ -679,6 +686,7 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
   int? hour;
   int minute = 0;
   bool kalaVar = false;
+  String? bolumAday;
 
   // 0) rakamla tarih: 05.01.2027, 5/1/2027, 5/1
   for (int i = 0; i < n; i++) {
@@ -801,6 +809,28 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
     }
   }
 
+  // "ayın on beşinde", "ayın beşi"
+  for (int i = 0; i + 1 < n; i++) {
+    if (dayD != null || used[i] || w[i] != 'ayın') continue;
+    var toplam = 0;
+    var j = i + 1;
+    if (_onlar.containsKey(w[j]) && j + 1 < n) {
+      toplam = _onlar[w[j]]!;
+      j++;
+    }
+    for (final ek in const ['inde', 'ında', 'unda', 'ünde', 'sinde', 'sında', 'i', 'ı', 'u', 'ü', 'si', 'sı']) {
+      if (!w[j].endsWith(ek)) continue;
+      final k = w[j].substring(0, w[j].length - ek.length);
+      final v = _birler[k] ?? (toplam == 0 ? _onlar[k] : null);
+      if (v == null || toplam + v < 1 || toplam + v > 31) continue;
+      dayD = toplam + v;
+      for (int q = i; q <= j; q++) {
+        used[q] = true;
+      }
+      break;
+    }
+  }
+
   // 2) ayın günü: "ayın 25'inde", "25'inde", "ayın sonunda"
   for (int i = 0; i < n; i++) {
     if (used[i] || dayD != null) continue;
@@ -830,28 +860,6 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
         int.parse(t) <= 31) {
       dayD = int.parse(t);
       used[i] = used[i + 1] = true;
-    }
-  }
-
-  // "ayın on beşinde", "ayın beşi"
-  for (int i = 0; i + 1 < n; i++) {
-    if (dayD != null || used[i] || w[i] != 'ayın') continue;
-    var toplam = 0;
-    var j = i + 1;
-    if (_onlar.containsKey(w[j]) && j + 1 < n) {
-      toplam = _onlar[w[j]]!;
-      j++;
-    }
-    for (final ek in const ['inde', 'ında', 'unda', 'ünde', 'sinde', 'sında', 'i', 'ı', 'u', 'ü', 'si', 'sı']) {
-      if (!w[j].endsWith(ek)) continue;
-      final k = w[j].substring(0, w[j].length - ek.length);
-      final v = _birler[k] ?? (toplam == 0 ? _onlar[k] : null);
-      if (v == null || toplam + v < 1 || toplam + v > 31) continue;
-      dayD = toplam + v;
-      for (int q = i; q <= j; q++) {
-        used[q] = true;
-      }
-      break;
     }
   }
 
@@ -912,6 +920,24 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
     } else if (t == 'sabaha' && nx(i) == 'karşı') {
       period = 'sabaha';
       used[i] = used[i + 1] = true;
+    } else if (hour == null &&
+        (t == 'yarımda' ||
+            t == 'yarıma' ||
+            (t == 'yarım' && i > 0 && (w[i - 1] == 'saat' || w[i - 1].startsWith('öğle'))))) {
+      hour = 12;
+      minute = 30;
+      used[i] = true;
+      if (i > 0 && w[i - 1] == 'saat') used[i - 1] = true;
+    } else if (t == 'yılbaşı' &&
+        const {'gecesi', 'akşamı', 'günü'}.contains(nx(i))) {
+      dayD = nx(i) == 'günü' ? 1 : 31;
+      dayM = nx(i) == 'günü' ? 1 : 12;
+      used[i] = true;
+      if (nx(i) == 'günü') used[i + 1] = true;
+    } else if (_bolumler.containsKey(t) && _bolumluAd.hasMatch(nx(i))) {
+      // "akşam yemeği", "gece lambası": zaman değil, adın parçası.
+      // Yanında saat varsa yine ipucudur: "akşam yemeği saat 8'de" -> 20:00
+      bolumAday ??= _bolumler[t];
     } else if (t == 'gece' &&
         const {'yarısı', 'yarısında', 'yarısına'}.contains(nx(i))) {
       period = 'gece';
@@ -1119,6 +1145,7 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
     minute = mm;
   }
   // "bire on var" gündüz 12:50'dir, 00:50 değil
+  if (hour != null) period ??= bolumAday;
   if (kalaVar && hour == 0 && period != 'gece') hour = 12;
 
   for (int i = 1; i < n; i++) {
@@ -1701,7 +1728,7 @@ String _sondakiYaz(String ham, DateTime now) {
 
 // Olmuş bitmiş iş: "dün 500 lira verdim", "saat 3'te Ahmet geldi" -> not
 final RegExp _gecmisFiil = RegExp(
-    r"(?<![a-zçğıöşü])(?:gel|git|ver|al|öde|gönder|yap|bırak|kal|ara|getir|götür|iste|çık|bit|söyle|sat|yatır|çek|koy|kapat|aç|iç|ye|konuş|görüş|başla|harca|et|ol|teslim et|havale et)(?:i?n|[ıiuü]l|t)?(?:[dt][ıiuü](?:m|k|n|lar|ler|n[ıiuü]z)?|m[ıiuü]ş(?:t[ıiuü])?(?:lar|ler)?)[.!?]*$");
+    r"(?<![a-zçğıöşü])(?:gel|git|ver|al|öde|gönder|yap|bırak|kal|ara|getir|götür|iste|çık|bit|söyle|sat|yatır|çek|koy|kapat|aç|iç|ye|konuş|görüş|başla|harca|et|ol|teslim et|havale et)(?:[ıiuü]?n|[ıiuü]l|t)?(?:[dt][ıiuü](?:m|k|n|lar|ler|n[ıiuü]z)?|m[ıiuü]ş(?:t[ıiuü])?(?:lar|ler)?)[.!?]*$");
 
 bool gecmisMi(String metin) {
   final low = trLower(metin.trim());
@@ -1847,6 +1874,24 @@ List<Girdi> girdiCoz(String raw, DateTime now) {
     // Yalnızca zaman ya da komut olan parça ayrı iş değildir:
     // "Yarın, saat 13.00'te maliyeye git", "ekmek al, yarın 9'da hatırlat"
     final ikisiDeIs = _isVar(cur, now) && _isVar(sg, now);
+    // "16.00'da ve 18.00'de ilaç iç", "9'da ilaç iç ve 20.00'de": aynı iş, iki saat
+    final a1 = parseTr(cur, now), a2 = parseTr(sg, now);
+    if (!ikisiDeIs && a1.kesin && a2.kesin && a1.when != null && a2.when != null &&
+        a1.when != a2.when && (_isVar(cur, now) || _isVar(sg, now))) {
+      final kaynak = _isVar(cur, now) ? cur : sg;
+      final nv = niyetBul(kaynak, now);
+      final is_ = parseTr(nv.metin, now, komut: true).title;
+      final g = _gunIsareti.firstMatch(trLower(cur))?.group(0);
+      final gunlu = g != null && !_gunIsareti.hasMatch(trLower(sg)) ? '$g $sg' : sg;
+      if (_isVar(cur, now)) {
+        gruplar.add(cur);
+        cur = '$gunlu $is_';
+      } else {
+        gruplar.add('$cur $is_');
+        cur = gunlu;
+      }
+      continue;
+    }
     final yeni = ikisiDeIs &&
         (ay == 'bir de' || ay == 'ayrıca' || (kendiZamani && !diyeBagli));
     if (yeni && cur.trim().isNotEmpty) {
