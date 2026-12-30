@@ -1662,9 +1662,8 @@ const Set<String> _temelSozler = {
 class KonusmaSozlugu {
   static const _k = 'konusma_duzeltme_v1';
   final Set<String> sozler;
-  final List<String> ipucu;
   final Map<String, List<dynamic>> duzeltme; // yanlış -> [doğru, kaç kez]
-  KonusmaSozlugu(this.sozler, this.ipucu, this.duzeltme);
+  KonusmaSozlugu(this.sozler, this.duzeltme);
 
   factory KonusmaSozlugu.metinlerden(
       Iterable<String> metinler, Map<String, List<dynamic>> duzeltme) {
@@ -1676,18 +1675,16 @@ class KonusmaSozlugu {
       ..._gunler.map((e) => e.key),
       ..._aylar.map((e) => e.key),
     };
-    final ipucu = <String>{'hatırlat', 'alarm kur', 'not al'};
     for (final m in metinler) {
       for (final x in m.split(RegExp(r"[^A-Za-zÇĞİÖŞÜçğıöşüâîû]+"))) {
         if (x.length < 3) continue;
         sozler.add(trLower(x));
-        if (ipucu.length < 100) ipucu.add(x);
       }
     }
     for (final d in duzeltme.values) {
       sozler.add(d[0] as String);
     }
-    return KonusmaSozlugu(sozler, ipucu.toList(), duzeltme);
+    return KonusmaSozlugu(sozler, duzeltme);
   }
 
   static Future<KonusmaSozlugu> yukle() async {
@@ -3917,8 +3914,6 @@ class _SesPenceresiState extends State<SesPenceresi> {
           listenFor: const Duration(minutes: 3),
           pauseFor: const Duration(seconds: 10),
           listenMode: stt.ListenMode.dictation,
-          // Android 13+: kullanıcının kendi sözcüklerini tanımaya ipucu ver
-          contextualPhrases: _soz.ipucu,
         ),
         onSoundLevelChange: (double v) {
           if (mounted && !_kapandi) setState(() => _seviye = v);

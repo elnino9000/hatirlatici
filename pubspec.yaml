@@ -13,7 +13,7 @@ dependencies:
     sdk: flutter
   flutter_local_notifications: ^17.2.4
   timezone: ^0.9.4
-  speech_to_text: ^7.6.0
+  speech_to_text: ^7.5.0
   shared_preferences: ^2.2.0
   android_intent_plus: ^5.2.0
   alarm: ^5.15.0
