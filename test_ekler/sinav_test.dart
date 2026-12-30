@@ -1,0 +1,166 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hatirlatici/main.dart';
+
+/// Tarih x saat x iş x komut kalıplarını çarpıp binlerce cümle dener.
+class Gun {
+  final String soz;
+  final DateTime Function(DateTime bugun) gun;
+  final bool haftaGunu; // saati geçtiyse haftaya kayar
+  Gun(this.soz, this.gun, [this.haftaGunu = false]);
+}
+
+DateTime ek(DateTime d, int k) => DateTime(d.year, d.month, d.day + k);
+
+void main() {
+  final gunler = <Gun>[
+    Gun('yarın', (b) => ek(b, 1)),
+    Gun('Yarın', (b) => ek(b, 1)),
+    Gun('öbür gün', (b) => ek(b, 2)),
+    Gun('yarından sonraki gün', (b) => ek(b, 2)),
+    Gun('iki gün sonra', (b) => ek(b, 2)),
+    Gun('3 gün sonra', (b) => ek(b, 3)),
+    Gun('1 hafta sonra', (b) => ek(b, 7)),
+    Gun('haftaya bugün', (b) => ek(b, 7)),
+    for (final g in const {'pazartesi': 1, 'salı': 2, 'çarşamba': 3, 'perşembe': 4, 'cuma': 5, 'cumartesi': 6, 'pazar': 7}.entries) ...[
+      Gun('bu ${g.key}', (b) => ek(b, (g.value - b.weekday + 7) % 7), true),
+      Gun('${g.key} günü', (b) => ek(b, (g.value - b.weekday + 7) % 7), true),
+      Gun('haftaya ${g.key}', (b) => ek(b, 7 - b.weekday + g.value)),
+      Gun('gelecek hafta ${g.key}', (b) => ek(b, 7 - b.weekday + g.value)),
+      Gun('2 hafta sonra ${g.key}', (b) => ek(b, 14 - b.weekday + g.value)),
+    ],
+    Gun('8 Mart', (b) => DateTime(2027, 3, 8)),
+    Gun("8 Mart'ta", (b) => DateTime(2027, 3, 8)),
+    Gun('sekiz martta', (b) => DateTime(2027, 3, 8)),
+    Gun('8 Mart 2027', (b) => DateTime(2027, 3, 8)),
+    Gun('8 Mart Pazartesi günü', (b) => DateTime(2027, 3, 8)),
+    Gun('08.03.2027', (b) => DateTime(2027, 3, 8)),
+    Gun('8/3/2027', (b) => DateTime(2027, 3, 8)),
+    Gun("ayın 31'inde", (b) => DateTime(b.year, b.month, 31)),
+    Gun('gelecek ayın 5\'inde', (b) => DateTime(b.year, b.month + 1, 5)),
+  ];
+  const saatler = <String, List<int>>{
+    'saat 13.00te': [13, 0], "saat 13.00'te": [13, 0], "13.00'te": [13, 0], '13.00te': [13, 0],
+    '13:00': [13, 0], '13.00': [13, 0], 'saat 13': [13, 0], 'saat 13 te': [13, 0], "13'te": [13, 0], '13te': [13, 0],
+    'öğleyin 13.00': [13, 0], "Öğleyin 13.00'te": [13, 0], "öğlen 1'de": [13, 0], 'öğlen birde': [13, 0],
+    'saat on üçte': [13, 0], 'on üçte': [13, 0], "öğleden sonra 3'te": [15, 0], 'öğleden sonra üçte': [15, 0],
+    '20.50de': [20, 50], "20.50'de": [20, 50], '20:50 de': [20, 50], "saat 20 50'de": [20, 50], '20 50 de': [20, 50],
+    'saat yirmi ellide': [20, 50], 'yirmi ellide': [20, 50],
+    "akşam 8'de": [20, 0], 'akşam sekizde': [20, 0], 'akşam 8': [20, 0], 'akşam 8 buçukta': [20, 30], 'akşam sekiz buçukta': [20, 30],
+    "akşam 8.30'da": [20, 30], 'akşam sekiz otuzda': [20, 30], 'akşam saat 8 de': [20, 0], "akşam üzeri 6'da": [18, 0],
+    "sabah 9'da": [9, 0], 'sabah dokuzda': [9, 0], 'sabah 9 buçukta': [9, 30], "sabah 9'u çeyrek geçe": [9, 15],
+    "sabah 9'a çeyrek kala": [8, 45], "akşam 7'ye 10 var": [18, 50], "akşam 7'ye 10 dakika kala": [18, 50], "sabah 9'u 20 geçe": [9, 20],
+    'sabah 9 gibi': [9, 0], '13.00 gibi': [13, 0], '13.00 civarında': [13, 0], "gece 11'de": [23, 0], 'saat 17.45': [17, 45],
+    "13.00'e": [13, 0], '13.00 için': [13, 0],
+  };
+  const isler = [
+    'maliyeye gidilecek', 'ekmek al', 'onuru ara', 'toplantı var', '2 ekmek al', 'ilaç iç',
+    'doktor randevusu', "Ahmet'e 500 lira ver", 'kasayı say', 'bir doktora git',
+  ];
+  const komutlar = [
+    '', 'yaz', 'yaz.', 'not al', 'not et', 'hatırlat', 'alarm kur', 'bana hatırlat', 'hatırlatma kur', 'hatırlatıcı ekle',
+    'kaydet', 'ekle', 'haber ver', 'diye hatırlat', 'diye not al', 'hatırlatır mısın', 'unutma', 'unutmayayım',
+    'takvime ekle', 'not olarak ekle', 'bunu hatırlat', 'alarm ayarla',
+  ];
+  final simdiler = [
+    DateTime(2026, 12, 30, 23, 34), DateTime(2027, 1, 4, 8, 10), DateTime(2027, 1, 1, 14, 5), DateTime(2027, 1, 3, 11, 0),
+  ];
+
+  String f(DateTime? d) => d == null ? '-' : d.toString().substring(0, 16);
+  final hatalar = <String, List<String>>{};
+  var say = 0;
+  void dene(String c, DateTime now, DateTime bek, String is_, String grup) {
+    say++;
+    final gs = girdiCoz(c, now);
+    final g = gs.first;
+    final alarm = gs.length == 1 && g.zaman != null && g.saatVar && g.niyet != 1;
+    final baslik = trBuyuk(is_);
+    if (alarm && g.zaman == bek && g.baslik == baslik) return;
+    hatalar.putIfAbsent(grup, () => []).add(
+        '[${f(now)}] $c => ${gs.length}x ${alarm ? 'ALARM' : 'NOT'} ${f(g.zaman)} "${g.baslik}" (beklenen ${f(bek)} "$baslik")');
+  }
+
+  test('binlerce cümle', () {
+    var n = 0;
+    for (final now in simdiler) {
+      final bugun = DateTime(now.year, now.month, now.day);
+      for (final g in gunler) {
+        for (final s in saatler.entries) {
+          final gun = g.gun(bugun);
+          var bek = DateTime(gun.year, gun.month, gun.day, s.value[0], s.value[1]);
+          if (!bek.isAfter(now)) {
+            if (!g.haftaGunu) continue;
+            bek = DateTime(gun.year, gun.month, gun.day + 7, s.value[0], s.value[1]);
+          }
+          // iş ve komutlar sırayla döner; her gün-saat çifti 5 dizilişle denenir
+          final is_ = isler[n % isler.length];
+          final k = komutlar[(n ~/ 3) % komutlar.length];
+          n++;
+          final kk = k.isEmpty ? '' : ' $k';
+          dene('${g.soz} ${s.key} $is_$kk', now, bek, is_, 'G:${g.soz} S:${s.key}');
+          dene('${g.soz}, ${s.key} $is_$kk', now, bek, is_, 'virgül G:${g.soz} S:${s.key}');
+          final is2 = isler[(n * 7) % isler.length];
+          dene('${trBuyuk(is2)}, ${g.soz} ${s.key}$kk', now, bek, is2, 'sonda G:${g.soz} S:${s.key}');
+          if (const ['hatırlat', 'not al', 'alarm kur', 'bana hatırlat'].contains(k)) {
+            dene('$k ${g.soz} ${s.key} $is_', now, bek, is_, 'başta G:${g.soz} S:${s.key} K:$k');
+          }
+        }
+      }
+      for (final s in saatler.entries) {
+        for (final is_ in isler) {
+          for (final k in komutlar) {
+            final bek = DateTime(2027, 3, 8, s.value[0], s.value[1]);
+            final kk = k.isEmpty ? '' : ' $k';
+            dene('8 Mart ${s.key} $is_$kk', now, bek, is_, 'I:$is_ K:$k');
+            var b = DateTime(bugun.year, bugun.month, bugun.day, s.value[0], s.value[1]);
+            if (!b.isAfter(now)) b = ek(b, 1).add(Duration(hours: b.hour, minutes: b.minute));
+            dene('${s.key} $is_$kk', now, b, is_, 'yalnız saat S:${s.key} I:$is_');
+          }
+        }
+      }
+    }
+    // ignore: avoid_print
+    print('SINAV toplam=$say hata=${hatalar.values.fold<int>(0, (a, b) => a + b.length)} grup=${hatalar.length}');
+    var i = 0;
+    final kaynak = <String>{};
+    for (final h in hatalar.entries) {
+      final kisa = h.key.replaceAll(RegExp(r'^\S*\s?G:.* S:'), 'S:');
+      if (!kaynak.add(kisa) || i++ > 70) continue;
+      // ignore: avoid_print
+      print('SINAV ${h.value.length}x ${h.value.first}');
+    }
+    expect(hatalar.length, 0);
+  });
+
+  test('not mu hatırlatma mı', () {
+    final now = DateTime(2026, 12, 30, 23, 34);
+    // cümle -> N: not, S: hatırlatma ama saat sorulur, A: alarm
+    const c = {
+      'ekmek al': 'N Ekmek al', 'yarın ekmek al': 'N Yarın ekmek al', 'süt yumurta yaz': 'N Süt yumurta',
+      'ekmek al not al': 'N Ekmek al', 'Yarın maliyeye gidilecek yaz': 'N Yarın maliyeye gidilecek',
+      'cuma günü onuru ara not et': 'N Cuma günü onuru ara', 'yarın ekmek almayı hatırlat': 'S Ekmek almayı',
+      'dün saat 3\'te 500 lira verdim': 'N Dün saat 3\'te 500 lira verdim',
+      "saat 13.00'te Ahmet geldi not al": "N Saat 13.00'te Ahmet geldi",
+      'kahve 13.50 lira': 'N Kahve 13.50 lira', '1.50 kilo kıyma al': 'N 1.50 kilo kıyma al',
+      "Ahmet'e yaz": "N Ahmet'e yaz", 'masrafı yaz': 'N Masrafı yaz', 'rapor yaz': 'N Rapor yaz',
+      'yaz tatili planı': 'N Yaz tatili planı', '3 ekmek 2 süt al': 'N 3 ekmek 2 süt al',
+      'Hava soğuk. Ceketini giy.': 'N Hava soğuk. Ceketini giy.',
+      'bu akşam 9\'da maç': 'S Maç', 'Kasa 120.018 TL': 'N Kasa 120.018 TL',
+      'yarın 13.00\'te 13.50 liralık ödeme yap': 'A 13.50 liralık ödeme yap',
+      'hafta sonu saat 14.00\'te balığa git': 'A Balığa git', 'yarın sabah 7\'de uyandır': 'A ',
+      "ekmek al. Yarın 13.00'te hatırlat.": 'A Ekmek al', "yarın 13.00'te ekmek ve süt al": 'A Ekmek ve süt al',
+      '2 saat sonra fırını kapat yaz': 'A Fırını kapat',
+    };
+    final h = <String>[];
+    c.forEach((k, v) {
+      final gs = girdiCoz(k, now);
+      final g = gs.first;
+      final tur = g.niyet == 1 || (g.niyet == 0 && (g.zaman == null || !g.saatVar))
+          ? 'N' : (g.zaman == null || !g.saatVar ? 'S' : 'A');
+      final m = tur == 'N' ? trBuyuk(notTemizle(g.ham)) : g.baslik;
+      if (gs.length != 1 || '$tur $m' != v) h.add('$k => ${gs.length}x $tur $m ${f(g.zaman)} (beklenen $v)');
+    });
+    // ignore: avoid_print
+    h.forEach((e) => print('NIYET $e'));
+    expect(h.length, 0);
+  });
+}
