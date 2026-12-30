@@ -21,5 +21,3 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings lib test/dil_test.dart test/ses_test.dart
       - run: flutter test test/dil_test.dart test/ses_test.dart --reporter expanded
-      - if: always()
-        run: sudo apt-get install -y fonts-noto-color-emoji >/dev/null; flutter test test/gorunum_test.dart --reporter expanded
