@@ -198,6 +198,7 @@ class Not {
         'done': done,
         'doneMs': doneMs,
         'pin': pin,
+        'emoji': emojiBul(text), // widget okur
       };
 
   factory Not.fromJson(Map<String, dynamic> j) => Not(
@@ -642,6 +643,7 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
   int? relMonths;
   int? dayD;
   int? dayM;
+  int? yil;
   int? dayoff;
   int? wday;
   bool haftaya = false;
@@ -730,6 +732,16 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
             }
             if (j + 1 < n && _ekSet.contains(w[j + 1]) && glue[j + 1]) {
               used[j + 1] = true;
+            }
+            // "4 Ocak 2027'de": yıl başlığa değil tarihe ait
+            for (int k = j + 1; k < n && k <= j + 2; k++) {
+              if (used[k] || !RegExp(r'^20\d\d$').hasMatch(w[k])) continue;
+              if (k == j + 2 && !used[j + 1]) break;
+              if (k + 1 < n && _sayiDegil.contains(w[k + 1])) break; // "2050 lira"
+              yil = int.parse(w[k]);
+              used[k] = true;
+              if (k + 1 < n && glue[k + 1]) used[k + 1] = true;
+              break;
             }
             break;
           }
@@ -1039,7 +1051,7 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
   } else if (relDays != null) {
     date = gunEkle(today, relDays);
   } else if (dayD != null && dayM != null) {
-    final dd = DateTime(now.year, dayM, dayD);
+    final dd = DateTime(yil ?? now.year, dayM, dayD);
     date = dd.month == dayM ? dd : null;
   } else if (dayD != null) {
     int y = today.year;
@@ -1144,7 +1156,7 @@ Parsed _parseTrIc(String raw, DateTime now, bool komut) {
       final dd = DateTime(cand.year, cand.month + 1, cand.day, hh, mm);
       if (dd.day != cand.day) return Parsed(title, null);
       cand = dd;
-    } else if (dayD != null) {
+    } else if (dayD != null && yil == null) {
       cand = DateTime(cand.year + 1, cand.month, cand.day, hh, mm);
     } else {
       return Parsed(title, null);
@@ -1245,7 +1257,7 @@ alm.AlarmSettings alarmAyari(int id, DateTime when, String baslik) {
       volumeEnforced: false,
     ),
     notificationSettings: alm.NotificationSettings(
-      title: baslik,
+      title: emojili(baslik),
       body: 'Hatırlatma zamanı',
       stopButton: 'Durdur',
     ),
@@ -1679,6 +1691,225 @@ List<Girdi> girdiCoz(String raw, DateTime now) {
       .toList();
 }
 
+// ---------------------------------------------------------------- konu işareti
+
+class _Konu {
+  final String emoji;
+  final int agirlik; // 5 kalıp, 3 belirgin konu, 2 genel konu, 1 yalnız eylem
+  final String sozler; // "|" ile ayrılır; "=" ile başlayan ek almaz
+  const _Konu(this.emoji, this.agirlik, this.sozler);
+}
+
+const List<_Konu> _konular = [
+  // kalıplar
+  _Konu('🎂', 5, 'doğum günü|yaş günü'),
+  _Konu('💍', 5, 'evlilik yıldönümü|evlilik yıl dönümü'),
+  _Konu('🍼', 5, 'bebek bezi|bebek maması|mama|biberon'),
+  _Konu('🪥', 5, 'diş fırçası|diş macunu'),
+  _Konu('👓', 5, 'göz doktoru|göz muayenesi'),
+  _Konu('🚗', 5, 'araç muayenesi|araba muayenesi|araç muayene|araba muayene'),
+  _Konu('📱', 5, 'telefon faturası|telefon kılıfı|telefon ekranı'),
+  _Konu('💡', 5, 'elektrik faturası'),
+  _Konu('🚰', 5, 'su faturası|su arıtma'),
+  _Konu('🔥', 5, 'doğalgaz faturası'),
+  _Konu('🧳', 5, 'bavul|valiz'),
+  _Konu('🧼', 5, 'bulaşık deterjanı|çamaşır deterjanı|çamaşır suyu'),
+  // sağlık
+  _Konu('🦷', 4, 'diş|dişçi|dolgu|kanal tedavisi'),
+  _Konu('💊', 4, 'ilaç|hap|vitamin|antibiyotik|reçete|eczane'),
+  _Konu('💉', 4, 'aşı|iğne|serum'),
+  _Konu('🩸', 4, 'tahlil|kan tahlili|kan testi'),
+  _Konu('🏥', 4, 'hastane|ameliyat|röntgen|ultrason|poliklinik|check up'),
+  _Konu('🩺', 3, 'doktor|muayene|tansiyon'),
+  _Konu('👓', 3, 'gözlük|lens|optik'),
+  // yaşam olayları
+  _Konu('🕊️', 4, 'cenaze|taziye|mevlit|mevlüt|başsağlığı'),
+  _Konu('💒', 3, 'düğün|nikah|nişan|kına'),
+  _Konu('🎁', 3, 'hediye|sürpriz'),
+  _Konu('🎂', 3, 'pasta|doğumgünü'),
+  _Konu('🎄', 3, 'yılbaşı'),
+  _Konu('💐', 3, 'çiçek|buket|çiçekçi'),
+  _Konu('🕌', 3, 'namaz|cami|iftar|sahur|ramazan|bayram|kurban'),
+  // ulaşım, araç
+  _Konu('✈️', 3, 'uçak|uçuş|havalimanı|havaalanı|pasaport|vize'),
+  _Konu('🚌', 3, 'otobüs|otogar|servis aracı|minibüs|dolmuş'),
+  _Konu('🚆', 3, 'tren|metro|tramvay'),
+  _Konu('🚕', 3, 'taksi|taksici'),
+  _Konu('⛽', 4, 'benzin|mazot|motorin|akaryakıt|lpg'),
+  _Konu('🛞', 4, 'lastik|lastikçi'),
+  _Konu('🛡️', 4, 'sigorta|kasko|poliçe|dask'),
+  _Konu('🚗', 3, 'araba|araç|otomobil|galeri|otopark|yıkama|egzoz'),
+  _Konu('🔧', 3, 'tamir|tamirci|usta|servis|arıza|bakım|tesisatçı|montaj|onarım'),
+  _Konu('🏖️', 3, 'tatil|plaj|otel|rezervasyon'),
+  // yemek, alışveriş
+  _Konu('🍞', 3, 'ekmek|fırın|simit|pide|poğaça'),
+  _Konu('🥛', 3, 'süt|yoğurt|ayran|kefir'),
+  _Konu('🧀', 3, 'peynir|kaşar|kahvaltılık'),
+  _Konu('🥚', 3, 'yumurta'),
+  _Konu('🥩', 3, 'kıyma|kasap|biftek|köfte|sucuk|kuşbaşı|=et'),
+  _Konu('🍗', 3, 'tavuk'),
+  _Konu('🐟', 3, 'balık|balıkçı|hamsi'),
+  _Konu('🥦', 3, 'sebze|manav|domates|biber|patates|soğan|salatalık|marul'),
+  _Konu('🍎', 3, 'meyve|elma|muz|portakal|mandalina|karpuz|çilek|kiraz|üzüm|limon'),
+  _Konu('🥜', 3, 'çerez|çerezci|kuruyemiş|fıstık|fındık|badem|leblebi'),
+  _Konu('🍫', 3, 'çikolata|şeker|şekerleme|bisküvi|tatlı|baklava'),
+  _Konu('🍵', 3, 'çay|çaycı'),
+  _Konu('☕', 3, 'kahve|kahveci'),
+  _Konu('🍷', 3, 'şarap|viski|votka|rakı|içki|alkol|tekel|tekelci'),
+  _Konu('🍺', 3, 'bira'),
+  _Konu('🥤', 3, 'kola|gazoz|meşrubat|soda|meyve suyu'),
+  _Konu('💧', 3, '=su|=suyu|damacana|sucu'),
+  _Konu('🚬', 3, 'sigara|tütün'),
+  _Konu('🍽️', 3, 'yemek|restoran|lokanta|akşam yemeği|öğle yemeği'),
+  _Konu('🍳', 3, 'kahvaltı'),
+  _Konu('🧹', 3, 'temizlik|süpürge|temizlikçi|paspas'),
+  _Konu('🧼', 3, 'deterjan|sabun|şampuan'),
+  _Konu('🧺', 3, 'çamaşır|ütü|kuru temizleme|bulaşık'),
+  _Konu('🧻', 3, 'peçete|tuvalet kağıdı|havlu kağıt'),
+  _Konu('👕', 3, 'gömlek|pantolon|elbise|mont|kıyafet|tişört|terzi|kumaş'),
+  _Konu('👟', 3, 'ayakkabı|bot|terlik'),
+  _Konu('🛒', 2, 'market|alışveriş|bakkal|pazar alışverişi|toptancı'),
+  // para, resmî iş
+  _Konu('🏦', 3, 'banka|kredi|mevduat|vadeli hesap|bankamatik'),
+  _Konu('💳', 3, 'kredi kartı|kart borcu|ekstre'),
+  _Konu('🧾', 3, 'fatura|makbuz|fiş|vergi|maliye|muhasebe|muhasebeci|kdv|beyanname|sgk|bağkur|harç|masraf|gider'),
+  _Konu('🪙', 3, '=altın|=altını|gram altın|çeyrek altın|kuyumcu'),
+  _Konu('💵', 3, 'dolar|euro|döviz'),
+  _Konu('📈', 3, 'borsa|hisse|yatırım fonu'),
+  _Konu('💰', 2, 'para|borç|ödeme|maaş|avans|alacak|havale|eft|taksit|senet|tahsilat|kasa|iban|hesap|ücret|aidat|bahşiş'),
+  _Konu('⚖️', 3, 'avukat|mahkeme|dava|duruşma|icra|noter|vekalet'),
+  _Konu('🏛️', 3, 'belediye|tapu|nüfus müdürlüğü|kaymakamlık|valilik|ruhsat|ehliyet|e devlet'),
+  _Konu('📝', 3, 'sözleşme|dilekçe|imza|evrak|belge|başvuru|form'),
+  // ev, eşya
+  _Konu('🏠', 3, 'kira|ev sahibi|emlakçı|emlak|daire|apart|konut|taşınma'),
+  _Konu('🌾', 3, 'tarla|arazi|arsa|parsel|hasat'),
+  _Konu('🌱', 3, 'fidan|tohum|bahçe|gübre|sulama'),
+  _Konu('🔑', 3, 'anahtar|çilingir|kilit'),
+  _Konu('🪟', 3, 'perde|panjur|panjurcu|pencere|camcı|perdeci'),
+  _Konu('🛋️', 3, 'mobilya|koltuk|kanepe|halı|dolap'),
+  _Konu('🪑', 3, 'sandalye|masa'),
+  _Konu('💡', 3, 'elektrik|ampul|avize|elektrikçi|lamba'),
+  _Konu('🔥', 3, 'doğalgaz|kombi|soba|ocak tüpü|kalorifer'),
+  _Konu('❄️', 3, 'klima|buzdolabı'),
+  _Konu('🎨', 3, 'boya|boyacı|badana'),
+  _Konu('🗑️', 3, 'çöp'),
+  _Konu('🔋', 3, 'şarj|pil|batarya|akü'),
+  // iletişim, teknoloji
+  _Konu('📱', 2, 'telefon'),
+  _Konu('💻', 3, 'bilgisayar|laptop|uygulama|yazılım|internet|modem|wifi'),
+  _Konu('📧', 3, 'mail|e posta|eposta'),
+  _Konu('💬', 2, 'mesaj|whatsapp'),
+  _Konu('📸', 3, 'fotoğraf|kamera|video'),
+  _Konu('🖨️', 3, 'yazıcı|fotokopi|toner'),
+  _Konu('📺', 3, 'televizyon|dizi|=tv'),
+  // eğitim, iş, sosyal
+  _Konu('🎒', 3, 'okul|kreş|veli toplantısı|öğretmen|anaokulu'),
+  _Konu('📚', 3, 'kitap|ders|ödev|sınav|kurs|kütüphane'),
+  _Konu('👥', 3, 'toplantı|görüşme|mülakat|personel'),
+  _Konu('📅', 2, 'randevu'),
+  _Konu('📦', 3, 'kargo|paket|koli|kurye|teslimat|sipariş|iade'),
+  _Konu('💇', 3, 'kuaför|berber|saç kesimi|tıraş'),
+  _Konu('💅', 3, 'manikür|oje|makyaj'),
+  _Konu('🎵', 3, 'konser|müzik|şarkı|sahne|orkestra'),
+  _Konu('🎬', 3, 'sinema|film|tiyatro'),
+  _Konu('🎉', 3, 'parti|kutlama|konfeti|konfetici|davet|eğlence'),
+  _Konu('🎈', 3, 'balon|süsleme'),
+  // spor, hayvan, hava
+  _Konu('⚽', 3, 'maç|futbol|halı saha|stadyum'),
+  _Konu('🏀', 3, 'basketbol'),
+  _Konu('🏋️', 3, 'spor|antrenman|fitness|spor salonu'),
+  _Konu('🏊', 3, 'yüzme|havuz'),
+  _Konu('🎮', 3, 'oyun|playstation|konsol'),
+  _Konu('🐶', 3, 'köpek|veteriner'),
+  _Konu('🐱', 3, 'kedi|kedi maması'),
+  _Konu('🌧️', 2, 'yağmur|şemsiye'),
+  _Konu('🧥', 2, 'ceket|kaban|hırka'),
+  // kişiler: başka konu yoksa
+  _Konu('👶', 2, 'bebek'),
+  _Konu('👨‍👩‍👧', 1, 'anne|baba|aile|misafir|akraba'),
+  // yalnız eylem
+  _Konu('📞', 2, '=ara|=arayacağım|=aranacak|=arayalım|=aramayı|=aramam'),
+  _Konu('💰', 1, '=öde|=ödenecek|=ödeyeceğim|=ödemem'),
+  _Konu('📤', 1, '=gönder|=gönderilecek|=göndereceğim'),
+  _Konu('🛒', 1, '=al|=alınacak|=alacağım|=almam'),
+  _Konu('⏰', 1, '=uyan|=kalk|=uyandır|=kalkmam'),
+];
+
+// Ad çekimi: "diş-i-m", "randevu-su-na", "fatura-lar-ı-nı"
+final RegExp _konuEki = RegExp(
+    r'^(?:l[ae]r)?(?:[ıiuü]?[mn](?:[ıiuü]z)?|s?[ıiuü])?(?:n?[ıiuü]n|[yn]?[aeıiuü]|n?[dt][ae]n?|y?l[ae])?(?:ki)?$');
+
+bool _sozUyar(String soz, String kok) {
+  if (soz == kok) return true;
+  if (soz.startsWith(kok)) return _konuEki.hasMatch(soz.substring(kok.length));
+  // yumuşama: ekmek-ekmeği, ilaç-ilacı, kitap-kitabı, süt-südü
+  const yumusak = {'k': 'ğ', 'ç': 'c', 'p': 'b', 't': 'd'};
+  final y = yumusak[kok[kok.length - 1]];
+  if (y == null) return false;
+  final k2 = kok.substring(0, kok.length - 1) + y;
+  if (!soz.startsWith(k2) || soz.length == k2.length) return false;
+  final ek = soz.substring(k2.length);
+  return 'aeıiuü'.contains(ek[0]) && _konuEki.hasMatch(ek);
+}
+
+final List<MapEntry<_Konu, List<List<String>>>> _konuDizini = [
+  for (final k in _konular)
+    MapEntry(k, [for (final s in k.sozler.split('|')) s.split(' ')]),
+];
+final RegExp _emojiVar =
+    RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]', unicode: true);
+final Map<String, String> _emojiBellek = {};
+
+/// Metnin konusuna uyan tek işaret; emin değilse boş.
+/// En belirgin konu kazanır, eşitlikte cümlede önce geçen.
+String emojiBul(String metin) {
+  final eski = _emojiBellek[metin];
+  if (eski != null) return eski;
+  if (_emojiBellek.length > 500) _emojiBellek.clear();
+  return _emojiBellek[metin] = _emojiHesapla(metin);
+}
+
+String _emojiHesapla(String metin) {
+  if (_emojiVar.hasMatch(metin)) return ''; // kullanıcı kendisi koymuş
+  // özel ad ekleri ayrılmasın: "Ahmet'in" -> "ahmet"
+  final w = _kelimeler(metin.replaceAll(RegExp(r"['’][A-Za-zÇĞİÖŞÜçğıöşü]+"), ' '));
+  var en = 0;
+  var yer = 1 << 20;
+  var sonuc = '';
+  for (final k in _konuDizini) {
+    for (final kalip in k.value) {
+      for (int i = 0; i + kalip.length <= w.length; i++) {
+        var uydu = true;
+        for (int j = 0; j < kalip.length && uydu; j++) {
+          final kok = kalip[j];
+          if (kok.startsWith('=')) {
+            uydu = w[i + j] == kok.substring(1);
+          } else if (j == kalip.length - 1) {
+            uydu = _sozUyar(w[i + j], kok);
+          } else {
+            uydu = w[i + j] == kok;
+          }
+        }
+        if (!uydu) continue;
+        // çok sözcüklü kalıp her zaman tek sözcükten daha kesindir
+        final a = kalip.length > 1 ? 5 : k.key.agirlik;
+        if (a > en || (a == en && i < yer)) {
+          en = a;
+          yer = i;
+          sonuc = k.key.emoji;
+        }
+      }
+    }
+  }
+  if (en < 2 && tutarBul(metin) != null) return '💰';
+  return sonuc;
+}
+
+String emojili(String metin) {
+  final e = emojiBul(metin);
+  return e.isEmpty ? metin : '$metin $e';
+}
+
 // ---------------------------------------------------------------- konuşma düzeltme
 
 final RegExp _harfli = RegExp(r'^[a-zçğıöşüâîû]+$');
@@ -2009,6 +2240,7 @@ class _AnaSayfaState extends State<AnaSayfa>
       items = l;
       notlar = nl;
     });
+    if (nl.isNotEmpty) await NotStore.save(nl); // işaretler widget'a da geçsin
     await eskiBildirimleriTemizle();
     await hepsiniYenidenKur(l);
     await _saglikKontrol();
@@ -2113,7 +2345,7 @@ class _AnaSayfaState extends State<AnaSayfa>
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
         icon: const Icon(Icons.alarm, size: 44, color: kSari),
         title: Text(
-          h.title,
+          emojili(h.title),
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
         ),
@@ -2722,10 +2954,10 @@ class _AnaSayfaState extends State<AnaSayfa>
       key: ValueKey('h${h.id}'),
       direction: DismissDirection.endToStart,
       background: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3.5),
         decoration: BoxDecoration(
           color: kKirmizi.withOpacity(0.25),
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(17),
         ),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 26),
@@ -2733,10 +2965,10 @@ class _AnaSayfaState extends State<AnaSayfa>
       ),
       onDismissed: (_) => _sil(h),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3.5),
         child: Material(
           color: kYuzey,
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(17),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => _duzenle(baslik: h.title, zaman: h.when, mevcut: h),
@@ -2745,14 +2977,14 @@ class _AnaSayfaState extends State<AnaSayfa>
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(width: 5, color: renk),
+                  Container(width: 4, color: renk),
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 6, 14),
+                      padding: const EdgeInsets.fromLTRB(12, 7, 2, 7),
                       child: Row(
                         children: [
                           SizedBox(
-                            width: 64,
+                            width: 58,
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
@@ -2760,18 +2992,18 @@ class _AnaSayfaState extends State<AnaSayfa>
                                 Text(
                                   hhmm(h.when),
                                   style: TextStyle(
-                                    fontSize: 22,
+                                    fontSize: 17,
                                     fontWeight: FontWeight.w800,
                                     color: renk,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
+                                const SizedBox(height: 1),
                                 Text(
                                   gunEtiketi(h.when, now),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                      fontSize: 12, color: kSoluk),
+                                      fontSize: 11, color: kSoluk),
                                 ),
                               ],
                             ),
@@ -2782,29 +3014,11 @@ class _AnaSayfaState extends State<AnaSayfa>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (katBul(h.title) != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 4),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(katBul(h.title)!.ikon,
-                                            size: 13,
-                                            color: katBul(h.title)!.renk),
-                                        const SizedBox(width: 5),
-                                        Text(katBul(h.title)!.ad,
-                                            style: TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: katBul(h.title)!.renk)),
-                                      ],
-                                    ),
-                                  ),
                                 Text(
-                                  h.title,
+                                  emojili(h.title),
                                   style: TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w600,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
                                     color: h.done ? kSoluk : Colors.white,
                                     decoration: h.done
                                         ? TextDecoration.lineThrough
@@ -2813,28 +3027,29 @@ class _AnaSayfaState extends State<AnaSayfa>
                                 ),
                                 if (h.early && !h.done)
                                   const Padding(
-                                    padding: EdgeInsets.only(top: 3),
+                                    padding: EdgeInsets.only(top: 1),
                                     child: Text('Bir gün önce de haber verir',
                                         style: TextStyle(
-                                            fontSize: 12, color: kSoluk)),
+                                            fontSize: 11, color: kSoluk)),
                                   ),
                                 if (gecmis)
                                   const Padding(
-                                    padding: EdgeInsets.only(top: 3),
+                                    padding: EdgeInsets.only(top: 1),
                                     child: Text('Zamanı geçti',
                                         style: TextStyle(
-                                            fontSize: 12, color: kKirmizi)),
+                                            fontSize: 11, color: kKirmizi)),
                                   ),
                               ],
                             ),
                           ),
                           IconButton(
+                            visualDensity: VisualDensity.compact,
                             icon: Icon(
                               h.done
                                   ? Icons.check_circle
                                   : Icons.radio_button_unchecked,
                               color: h.done ? kYesil : renk,
-                              size: 28,
+                              size: 23,
                             ),
                             onPressed: () => _bitti(h, !h.done),
                           ),
@@ -2855,7 +3070,7 @@ class _AnaSayfaState extends State<AnaSayfa>
     if (l.isEmpty) return [];
     return [
       Padding(
-        padding: const EdgeInsets.fromLTRB(26, 22, 24, 4),
+        padding: const EdgeInsets.fromLTRB(26, 14, 24, 3),
         child: Row(
           children: [
             Text(
@@ -2976,10 +3191,10 @@ class _AnaSayfaState extends State<AnaSayfa>
       key: ValueKey('hero${h.id}'),
       direction: DismissDirection.endToStart,
       background: Container(
-        margin: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+        margin: const EdgeInsets.fromLTRB(16, 10, 16, 3),
         decoration: BoxDecoration(
           color: kKirmizi.withOpacity(0.25),
-          borderRadius: BorderRadius.circular(30),
+          borderRadius: BorderRadius.circular(22),
         ),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 30),
@@ -2989,16 +3204,16 @@ class _AnaSayfaState extends State<AnaSayfa>
       child: GestureDetector(
       onTap: () => _duzenle(baslik: h.title, zaman: h.when, mevcut: h),
       child: Container(
-        margin: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-        padding: const EdgeInsets.all(22),
+        margin: const EdgeInsets.fromLTRB(16, 10, 16, 3),
+        padding: const EdgeInsets.fromLTRB(16, 11, 12, 13),
         decoration: BoxDecoration(
           gradient: kGradyan,
-          borderRadius: BorderRadius.circular(30),
+          borderRadius: BorderRadius.circular(22),
           boxShadow: [
             BoxShadow(
               color: kMor.withOpacity(0.35),
-              blurRadius: 30,
-              offset: const Offset(0, 14),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
             ),
           ],
         ),
@@ -3007,12 +3222,12 @@ class _AnaSayfaState extends State<AnaSayfa>
           children: [
             Row(
               children: [
-                const Icon(Icons.alarm, color: Colors.white70, size: 18),
+                const Icon(Icons.alarm, color: Colors.white70, size: 15),
                 const SizedBox(width: 6),
                 Text(
                   'SIRADAKİ',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11,
                     letterSpacing: 1.4,
                     fontWeight: FontWeight.w700,
                     color: Colors.white.withOpacity(0.8),
@@ -3022,37 +3237,37 @@ class _AnaSayfaState extends State<AnaSayfa>
                 GestureDetector(
                   onTap: () => _sil(h),
                   child: Container(
-                    padding: const EdgeInsets.all(6),
+                    padding: const EdgeInsets.all(5),
                     decoration: BoxDecoration(
                       color: Colors.white.withOpacity(0.18),
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(Icons.delete_outline,
-                        color: Colors.white, size: 20),
+                        color: Colors.white, size: 17),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 5),
             Text(
-              h.title,
+              emojili(h.title),
               style: TextStyle(
                 fontSize: h.title.length > 90
-                    ? 18
-                    : (h.title.length > 45 ? 21 : (h.title.length > 24 ? 24 : 28)),
+                    ? 15
+                    : (h.title.length > 45 ? 16 : 19),
                 fontWeight: FontWeight.w800,
                 color: Colors.white,
                 height: 1.15,
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 8),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
                   hhmm(h.when),
                   style: const TextStyle(
-                    fontSize: 46,
+                    fontSize: 29,
                     fontWeight: FontWeight.w800,
                     color: Colors.white,
                     height: 1,
@@ -3061,11 +3276,11 @@ class _AnaSayfaState extends State<AnaSayfa>
                 const SizedBox(width: 12),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.only(bottom: 2),
                     child: Text(
                       '${gunEtiketi(h.when, now)} • ${_kalanYazi(h.when, now)}',
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: Colors.white.withOpacity(0.85),
                       ),
@@ -3314,7 +3529,7 @@ class _AnaSayfaState extends State<AnaSayfa>
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(18)),
                         tileColor: kYuzey,
-                        title: Text(n.text,
+                        title: Text(emojili(n.text),
                             style: const TextStyle(
                                 color: kSoluk,
                                 decoration: TextDecoration.lineThrough)),
@@ -3385,7 +3600,7 @@ class _AnaSayfaState extends State<AnaSayfa>
     final kat = katBul(n.text) ?? kKatGenel;
     final double? tutar = kNotToplamGoster ? tutarBul(n.text) : null;
     Widget chip(String t, Color c, {IconData? ikon}) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
           decoration: BoxDecoration(
             color: c.withOpacity(0.16),
             borderRadius: BorderRadius.circular(10),
@@ -3397,7 +3612,7 @@ class _AnaSayfaState extends State<AnaSayfa>
               if (ikon != null) const SizedBox(width: 4),
               Text(t,
                   style: TextStyle(
-                      fontSize: 11.5, fontWeight: FontWeight.w700, color: c)),
+                      fontSize: 10.5, fontWeight: FontWeight.w700, color: c)),
             ],
           ),
         );
@@ -3405,10 +3620,10 @@ class _AnaSayfaState extends State<AnaSayfa>
       key: ValueKey('n${n.id}'),
       direction: DismissDirection.endToStart,
       background: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3.5),
         decoration: BoxDecoration(
           color: kYesil.withOpacity(0.22),
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(18),
         ),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 26),
@@ -3416,37 +3631,37 @@ class _AnaSayfaState extends State<AnaSayfa>
       ),
       onDismissed: (_) => _notYapildi(n),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3.5),
         child: Material(
           color: kYuzey,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(18),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => _notDialog(mevcut: n),
             onLongPress: () => _notPinle(n),
             child: Container(
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(18),
                 border: Border.all(
                   color: n.pin
                       ? kMor.withOpacity(0.55)
                       : Colors.white.withOpacity(0.05),
                 ),
               ),
-              padding: const EdgeInsets.fromLTRB(14, 14, 2, 14),
+              padding: const EdgeInsets.fromLTRB(11, 9, 0, 9),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
-                    width: 44,
-                    height: 44,
+                    width: 32,
+                    height: 32,
                     decoration: BoxDecoration(
                       color: kat.renk.withOpacity(0.16),
-                      borderRadius: BorderRadius.circular(15),
+                      borderRadius: BorderRadius.circular(11),
                     ),
-                    child: Icon(kat.ikon, color: kat.renk, size: 22),
+                    child: Icon(kat.ikon, color: kat.renk, size: 17),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.only(top: 2),
@@ -3454,13 +3669,13 @@ class _AnaSayfaState extends State<AnaSayfa>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(n.text,
+                          Text(emojili(n.text),
                               style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
                                   height: 1.25,
                                   color: Colors.white)),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 4),
                           Wrap(
                             spacing: 6,
                             runSpacing: 6,
@@ -3468,7 +3683,6 @@ class _AnaSayfaState extends State<AnaSayfa>
                               if (n.pin)
                                 chip('Sabit', kMor, ikon: Icons.push_pin),
                               chip(etiket, yasRenk),
-                              if (kat != kKatGenel) chip(kat.ad, kat.renk),
                               if (tutar != null)
                                 chip(tlYaz(tutar), kSari,
                                     ikon: Icons.payments_outlined),
@@ -3482,13 +3696,14 @@ class _AnaSayfaState extends State<AnaSayfa>
                     tooltip: 'Hatırlatma kur',
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.alarm_add_outlined,
-                        color: kSoluk, size: 22),
+                        color: kSoluk, size: 19),
                     onPressed: () => _notuHatirlatmayaCevir(n),
                   ),
                   IconButton(
                     tooltip: 'Yapıldı',
+                    visualDensity: VisualDensity.compact,
                     icon: Icon(Icons.radio_button_unchecked,
-                        color: yasRenk, size: 28),
+                        color: yasRenk, size: 23),
                     onPressed: () => _notYapildi(n),
                   ),
                 ],

@@ -29,7 +29,7 @@ object NotVeri {
                 liste.add(
                     Kayit(
                         o.getLong("id"),
-                        o.getString("text"),
+                        (o.getString("text") + " " + o.optString("emoji", "")).trim(),
                         o.optLong("createdMs", 0L),
                         o.optBoolean("pin", false)
                     )

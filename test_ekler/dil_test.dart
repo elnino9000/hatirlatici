@@ -141,6 +141,8 @@ void main() {
     ["yarın 3'te kargo gelecek hatırlat", 'ALARM[11-20 15:00] "Kargo gelecek" kat=Kargo'],
     ['gelecek cuma toplantı hatırlat', 'ALARM[11-20 09:00] "Toplantı" kat=Randevu'],
     ['gelecek ay sigorta yenile hatırlat', 'ALARM[12-19 09:00] "Sigorta yenile" kat=Araç'],
+    ["4 Ocak 2027 saat 15'te maliye hatırlat", 'ALARM[01-04 15:00] "Maliye"'],
+    ["14 Haziran 2027'de saat 4'te Rüzgar'ın diş randevusu", 'ALARM[06-14 16:00] "Rüzgar\'ın diş randevusu" kat=Sağlık'],
     ['yarın 9 toplantı', 'ALARM[11-20 09:00] "Toplantı" kat=Randevu'],
     ['yarın 10 bankaya git', 'ALARM[11-20 10:00] "Bankaya git"'],
     ['akşam 8 ilaç al hatırlat', 'ALARM[11-19 20:00] "İlaç al" kat=Sağlık'],
@@ -174,6 +176,44 @@ void main() {
     // ignore: avoid_print
     print('TOPLAM_HATA=$hata');
     expect(hata, 0);
+  });
+
+  test('konu işareti', () {
+    const bek = {
+      "Rüzgar'ın diş randevusu": '🦷',
+      '2027 rüzgarın diş randevusu': '🦷',
+      '2027 maliye': '🧾',
+      'Eve ekmek al': '🍞',
+      'Ekmeği unutma': '🍞',
+      'İlacını iç': '💊',
+      'Annemi ara': '📞',
+      'Arabanın sigortasını yenile': '🛡️',
+      'Araç muayenesi': '🚗',
+      'Elektrik faturasını öde': '💡',
+      'Kirayı yatır': '🏠',
+      'Kiraz al': '🍎',
+      'Bira al': '🍺',
+      "Ahmet'e 3200 lira": '💰',
+      'Çay demle': '🍵',
+      'Eşimin doğum günü': '🎂',
+      'Kargoyu teslim al': '📦',
+      'Uçak bileti': '✈️',
+      'Kitabı geri ver': '📚',
+      'Toplantıya git': '👥',
+      'Cenazeye git': '🕊️',
+      'Yüksel\'in tekel masrafı ve elden alınan parayı': '🍷',
+      // emin değilse işaret yok
+      'Deniz gelecek': '',
+      'Altına bak': '',
+      'Yüz kişi gelecek': '',
+      'Şunu hallet': '',
+      'Gülden konuşacak': '',
+      'Pasta al 🎉': '',
+    };
+    bek.forEach((a, b) => expect(emojiBul(a), b, reason: a));
+    expect(emojili('Ekmek al'), 'Ekmek al 🍞');
+    expect(parseTr("5 Mart 2028'de vize", now).when, DateTime(2028, 3, 5, 9));
+    expect(parseTr('5 Mart 2020 vize', now).when, null);
   });
 
   test('ay sonu ve bozuk girdi', () {
