@@ -1644,6 +1644,10 @@ List<Girdi> girdiCoz(String raw, DateTime now) {
 
 final RegExp _harfli = RegExp(r'^[a-zçğıöşüâîû]+$');
 
+// Ada gelebilecek ekler: "toptancı-ya", "market-ler-den" (ama "topla-cıyı" değil)
+final RegExp _adEki = RegExp(
+    r'^(?:l[ae]r)?(?:[ıiuü]?[mn]|[ıiuü]?[mn][ıiuü]z|s?[ıiuü])?(?:[yn]?[aeıiuü]|n?[dt][ae]n?|n?[ıiuü]n|y?l[ae])?$');
+
 List<String> _kelimeler(String s) =>
     trLower(s).split(RegExp(r'[^a-zçğıöşüâîû0-9]+')).where((e) => e.isNotEmpty).toList();
 
@@ -1712,7 +1716,8 @@ class KonusmaSozlugu {
   bool _bilinen(String w) {
     if (RegExp(r'^\d+$').hasMatch(w) || sozler.contains(w)) return true;
     // ekli hali: "toptancıya", "markete"
-    return sozler.any((v) => v.length >= 4 && w.startsWith(v));
+    return sozler.any((v) =>
+        v.length >= 4 && w.startsWith(v) && _adEki.hasMatch(w.substring(v.length)));
   }
 
   double _puan(String s, int sira, DateTime now) {
