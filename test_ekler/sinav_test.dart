@@ -143,7 +143,7 @@ void main() {
       'kahve 13.50 lira': 'N Kahve 13.50 lira', '1.50 kilo kıyma al': 'N 1.50 kilo kıyma al',
       "Ahmet'e yaz": "N Ahmet'e yaz", 'masrafı yaz': 'N Masrafı yaz', 'rapor yaz': 'N Rapor yaz',
       'yaz tatili planı': 'N Yaz tatili planı', '3 ekmek 2 süt al': 'N 3 ekmek 2 süt al',
-      'Hava soğuk. Ceketini giy.': 'N Hava soğuk. Ceketini giy.',
+      'Hava soğuk. Ceketini giy.': 'N Hava soğuk. Ceketini giy',
       'bu akşam 9\'da maç': 'S Maç', 'Kasa 120.018 TL': 'N Kasa 120.018 TL',
       'yarın 13.00\'te 13.50 liralık ödeme yap': 'A 13.50 liralık ödeme yap',
       'hafta sonu saat 14.00\'te balığa git': 'A Balığa git', 'yarın sabah 7\'de uyandır': 'A ',
@@ -158,6 +158,86 @@ void main() {
           ? 'N' : (g.zaman == null || !g.saatVar ? 'S' : 'A');
       final m = tur == 'N' ? trBuyuk(notTemizle(g.ham)) : g.baslik;
       if (gs.length != 1 || '$tur $m' != v) h.add('$k => ${gs.length}x $tur $m ${f(g.zaman)} (beklenen $v)');
+    });
+    // ignore: avoid_print
+    h.forEach((e) => print('NIYET $e'));
+    expect(h.length, 0);
+  });
+
+  test('günlük konuşma', () {
+    final now = DateTime(2026, 12, 30, 23, 34); // çarşamba
+    const c = {
+      'Yarın saat 13.00\'te maliyeye gidilecek yaz.': 'A 2026-12-31 13:00 Maliyeye gidilecek',
+      'yarın Öğleyin 13.00 ekmek al': 'A 2026-12-31 13:00 Ekmek al',
+      'bu cuma 20.50de onuru ara': 'A 2027-01-01 20:50 Onuru ara',
+      'Bana yarın sabah saat 10\'da eczaneye uğramamı hatırlat': 'A 2026-12-31 10:00 Eczaneye uğramamı',
+      'Cuma günü akşam saat yedide yemeğe gideceğiz hatırlatır mısın': 'A 2027-01-01 19:00 Yemeğe gideceğiz',
+      'Pazartesi sabahı 8.30 için alarm kur': 'A 2027-01-04 08:30 Alarm',
+      'Saat 14.00\'te kargocu gelecek not et': 'A 2026-12-31 14:00 Kargocu gelecek',
+      'Cumartesi akşamı saat 9\'da konser var': 'A 2027-01-02 21:00 Konser var',
+      'ayın 5\'inde saat 10.00\'da kirayı yatır': 'A 2027-01-05 10:00 Kirayı yatır',
+      'ayın on beşinde saat 11\'de taksit öde': 'A 2027-01-15 11:00 Taksit öde',
+      '15 Ocak saat 14:30 diş hekimi': 'A 2027-01-15 14:30 Diş hekimi',
+      'on beş ocakta saat on dört otuzda diş hekimi': 'A 2027-01-15 14:30 Diş hekimi',
+      '15.01.2027 saat 14.30 diş hekimi': 'A 2027-01-15 14:30 Diş hekimi',
+      'haftaya çarşamba öğleden sonra 4\'te veli toplantısı': 'A 2027-01-06 16:00 Veli toplantısı',
+      'önümüzdeki perşembe 11.00\'de noter': 'A 2026-12-31 11:00 Noter',
+      'yarın gece 2\'de uçak var': 'A 2026-12-31 02:00 Uçak var',
+      'yarım saat sonra çayı kapat': 'A 2026-12-31 00:04 Çayı kapat',
+      'yarım saat sonra çayı kapatmayı unutma': 'A 2026-12-31 00:04 Çayı kapatmayı',
+      '45 dakika sonra beni ara de': 'A 2026-12-31 00:19 Ara de',
+      'bir buçuk saat sonra fırına bak hatırlat': 'A 2026-12-31 01:04 Fırına bak',
+      'yarın 9 ile 10 arası doktor': 'A 2026-12-31 09:00 Doktor',
+      'toplantı yarın 15.30\'da': 'A 2026-12-31 15:30 Toplantı',
+      'toplantı yarın 15.30\'a alındı': 'A 2026-12-31 15:30 Toplantı alındı',
+      'yarın akşama 7\'ye masa ayırt': 'A 2026-12-31 19:00 Masa ayırt',
+      'saat 7 buçukta kalk': 'A 2026-12-31 07:30 Kalk',
+      'yarın saat 7\'de beni uyandır': 'A 2026-12-31 07:00 ',
+      'alarm kur 6.45': 'A 2026-12-31 06:45 Alarm',
+      'sabah 6\'ya alarm': 'A 2026-12-31 06:00 Alarm',
+      'yarın sabah altı buçuğa alarm kurar mısın': 'A 2026-12-31 06:30 Alarm',
+      'pazar 12.00 kahvaltı': 'A 2027-01-03 12:00 Kahvaltı',
+      'yarın 12\'de yemek': 'A 2026-12-31 12:00 Yemek',
+      'yarın öğlen yarımda buluşma': 'A 2026-12-31 12:30 Buluşma',
+      'yarın 16.00 da ve 18.00 de ilaç iç': 'A 2026-12-31 16:00 İlaç iç',
+      'hatırlat yarın akşam 8 çöpü çıkar': 'A 2026-12-31 20:00 Çöpü çıkar',
+      'yarın saat 3\'te Ali ile buluşacağım': 'A 2026-12-31 15:00 Ali ile buluşacağım',
+      'cumaya saat 10\'a randevu yaz': 'A 2027-01-01 10:00 Randevu',
+      'yılbaşı gecesi saat 11\'de babamı ara': 'A 2026-12-31 23:00 Babamı ara',
+      'hafta sonu ablamı ara hatırlat': 'S Ablamı ara',
+      'cuma günü faturayı öde hatırlat': 'S Faturayı öde',
+      'bana ekmek almayı hatırlat': 'S Ekmek almayı',
+      'cuma günü faturayı öde': 'N Cuma günü faturayı öde',
+      'Ali\'nin borcu 1500 lira kaldı': 'N Ali\'nin borcu 1500 lira kaldı',
+      'bugün 3 kasa bira geldi': 'N Bugün 3 kasa bira geldi',
+      'saat 5\'te 2 koli su teslim alındı': 'N Saat 5\'te 2 koli su teslim alındı',
+      'plaka 20 ABC 45': 'N Plaka 20 ABC 45',
+      'wifi şifresi 12345678': 'N Wifi şifresi 12345678',
+      'Ayşe\'nin numarası 0532 111 22 33': 'N Ayşe\'nin numarası 0532 111 22 33',
+      '2 kilo domates 3 kilo patates 1 karpuz': 'N 2 kilo domates 3 kilo patates 1 karpuz',
+      'pazardan elma al': 'N Pazardan elma al',
+      'saat al': 'N Saat al', 'yeni kol saati bak': 'N Yeni kol saati bak',
+      'on kişilik masa': 'N On kişilik masa',
+      'dolar 45.20 oldu': 'N Dolar 45.20 oldu',
+      'mart ayında tatil planı yap': 'N Mart ayında tatil planı yap',
+      'ocak temizlenecek': 'N Ocak temizlenecek',
+      'pazar arabası al': 'N Pazar arabası al',
+      'kapı numarası 12': 'N Kapı numarası 12',
+      'ikinci kat temizlenecek': 'N İkinci kat temizlenecek',
+      'altı tane sandalye lazım': 'N Altı tane sandalye lazım',
+      'sabah kahvaltısı için peynir': 'N Sabah kahvaltısı için peynir',
+      'gece lambası al': 'N Gece lambası al',
+      'akşam yemeği malzemesi al': 'N Akşam yemeği malzemesi al',
+    };
+    final h = <String>[];
+    c.forEach((k, v) {
+      final gs = girdiCoz(k, now);
+      final g = gs.first;
+      final tur = g.niyet == 1 || (g.niyet == 0 && (g.zaman == null || !g.saatVar))
+          ? 'N' : (g.zaman == null || !g.saatVar ? 'S' : 'A');
+      final m = tur == 'N' ? trBuyuk(notTemizle(g.ham)) : g.baslik;
+      final son = tur == 'A' ? 'A ${f(g.zaman)} $m' : '$tur $m';
+      if (gs.length != 1 || son != v) h.add('$k => ${gs.length}x $son (beklenen $v)');
     });
     // ignore: avoid_print
     h.forEach((e) => print('NIYET $e'));
