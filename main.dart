@@ -1640,6 +1640,152 @@ List<Girdi> girdiCoz(String raw, DateTime now) {
       .toList();
 }
 
+// ---------------------------------------------------------------- konuşma düzeltme
+
+final RegExp _harfli = RegExp(r'^[a-zçğıöşüâîû]+$');
+
+List<String> _kelimeler(String s) =>
+    trLower(s).split(RegExp(r'[^a-zçğıöşüâîû0-9]+')).where((e) => e.isNotEmpty).toList();
+
+const Set<String> _temelSozler = {
+  'al', 'git', 'ara', 'öde', 'gönder', 'yap', 'ver', 'sor', 'bak', 'getir', //
+  'götür', 'yaz', 'hazırla', 'iç', 'söyle', 'topla', 'temizle', 'kapat', 'aç',
+  'hatırlat', 'not', 'saat', 'dakika', 'gün', 'hafta', 'sonra', 'yarın',
+  'bugün', 'akşam', 've', 'için', 'bir', 'lira', 'bin', 'yüz', 'buçuk',
+  'toptancı', 'fatura', 'kira', 'borç', 'ödeme', 'ekmek', 'süt', 'su',
+  'market', 'banka', 'doktor', 'ilaç', 'randevu', 'toplantı', 'araba',
+  'kargo', 'okul', 'telefon', 'anne', 'baba', 'ev', 'iş', 'para',
+};
+
+/// Kullanıcının kendi sözcükleri ve düzelttiği yanlışlar.
+/// Aynı yanlış iki kez aynı şekilde düzeltilirse sonra kendiliğinden düzelir.
+class KonusmaSozlugu {
+  static const _k = 'konusma_duzeltme_v1';
+  final Set<String> sozler;
+  final List<String> ipucu;
+  final Map<String, List<dynamic>> duzeltme; // yanlış -> [doğru, kaç kez]
+  KonusmaSozlugu(this.sozler, this.ipucu, this.duzeltme);
+
+  factory KonusmaSozlugu.metinlerden(
+      Iterable<String> metinler, Map<String, List<dynamic>> duzeltme) {
+    final sozler = <String>{
+      ..._temelSozler,
+      ..._birler.keys,
+      ..._onlar.keys,
+      ..._bolumler.keys,
+      ..._gunler.map((e) => e.key),
+      ..._aylar.map((e) => e.key),
+    };
+    final ipucu = <String>{'hatırlat', 'alarm kur', 'not al'};
+    for (final m in metinler) {
+      for (final x in m.split(RegExp(r"[^A-Za-zÇĞİÖŞÜçğıöşüâîû]+"))) {
+        if (x.length < 3) continue;
+        sozler.add(trLower(x));
+        if (ipucu.length < 100) ipucu.add(x);
+      }
+    }
+    for (final d in duzeltme.values) {
+      sozler.add(d[0] as String);
+    }
+    return KonusmaSozlugu(sozler, ipucu.toList(), duzeltme);
+  }
+
+  static Future<KonusmaSozlugu> yukle() async {
+    final metinler = <String>[];
+    final duz = <String, List<dynamic>>{};
+    try {
+      final nl = await NotStore.load()
+        ..sort((a, b) => b.createdMs.compareTo(a.createdMs));
+      final hl = await Store.load()
+        ..sort((a, b) => b.whenMs.compareTo(a.whenMs));
+      metinler.addAll(nl.map((e) => e.text));
+      metinler.addAll(hl.map((e) => e.title));
+      final p = await SharedPreferences.getInstance();
+      final raw = p.getString(_k);
+      if (raw != null) {
+        (jsonDecode(raw) as Map).forEach((k, v) {
+          final l = v as List;
+          duz[k as String] = [l[0] as String, (l[1] as num).toInt()];
+        });
+      }
+    } catch (_) {}
+    return KonusmaSozlugu.metinlerden(metinler, duz);
+  }
+
+  bool _bilinen(String w) {
+    if (RegExp(r'^\d+$').hasMatch(w) || sozler.contains(w)) return true;
+    // ekli hali: "toptancıya", "markete"
+    return sozler.any((v) => v.length >= 4 && w.startsWith(v));
+  }
+
+  double _puan(String s, int sira, DateTime now) {
+    final w = _kelimeler(s);
+    if (w.isEmpty) return -100;
+    var p = -0.5 * sira + 2.0 * w.where(_bilinen).length / w.length;
+    final gs = girdiCoz(s, now);
+    if (gs.any((g) => g.zaman != null && g.saatVar)) p += 0.8;
+    if (gs.any((g) => g.niyet != 0)) p += 0.4;
+    return p;
+  }
+
+  /// Telefonun verdiği adaylardan cümleye en uygun olanı seçer
+  String sec(List<String> adaylar, DateTime now) {
+    var iyi = adaylar.first;
+    var enIyi = _puan(iyi, 0, now);
+    for (int i = 1; i < adaylar.length; i++) {
+      final p = _puan(adaylar[i], i, now);
+      if (p > enIyi) {
+        enIyi = p;
+        iyi = adaylar[i];
+      }
+    }
+    return iyi;
+  }
+
+  /// Öğrenilmiş düzeltmeleri uygular
+  String uygula(String s) => s.replaceAllMapped(
+        RegExp(r'[A-Za-zÇĞİÖŞÜçğıöşüâîû]+'),
+        (m) {
+          final d = duzeltme[trLower(m[0]!)];
+          if (d == null || (d[1] as int) < 2) return m[0]!;
+          final buyuk = trLower(m[0]![0]) != m[0]![0];
+          return buyuk ? trBuyuk(d[0] as String) : d[0] as String;
+        },
+      );
+
+  /// Kullanıcının elle düzelttiği sözcükleri not eder
+  bool ogren(String eski, String yeni) {
+    final a = _kelimeler(eski);
+    final b = _kelimeler(yeni);
+    if (a.length != b.length) return false;
+    final fark = [for (int i = 0; i < a.length; i++) if (a[i] != b[i]) i];
+    if (fark.isEmpty || fark.length > 2) return false;
+    bool oldu = false;
+    for (final i in fark) {
+      if (duzeltme[b[i]]?[0] == a[i]) {
+        duzeltme.remove(b[i]); // öğrenilen düzeltme geri alındı
+        oldu = true;
+        continue;
+      }
+      if (a[i].length < 3 || b[i].length < 2) continue;
+      if (!_harfli.hasMatch(a[i]) || !_harfli.hasMatch(b[i])) continue;
+      final d = duzeltme[a[i]];
+      final kac = d != null && d[0] == b[i] ? (d[1] as int) + 1 : 1;
+      duzeltme[a[i]] = [b[i], kac];
+      sozler.add(b[i]);
+      oldu = true;
+    }
+    return oldu;
+  }
+
+  Future<void> kaydet() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString(_k, jsonEncode(duzeltme));
+    } catch (_) {}
+  }
+}
+
 // ---------------------------------------------------------------- uygulama
 
 Future<void> main() async {
@@ -2256,9 +2402,11 @@ class _AnaSayfaState extends State<AnaSayfa>
     return h;
   }
 
-  Future<void> _onay(String ust, String alt, {bool hata = false}) async {
-    if (!mounted) return;
-    showDialog<void>(
+  /// Kısa onay gösterir; kullanıcı "Düzelt"e basarsa true döner
+  Future<bool> _onay(String ust, String alt,
+      {bool hata = false, bool duzelt = false}) async {
+    if (!mounted) return false;
+    final secim = showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (c) => AlertDialog(
@@ -2271,9 +2419,23 @@ class _AnaSayfaState extends State<AnaSayfa>
             style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
         content: Text(alt,
             textAlign: TextAlign.center, style: const TextStyle(fontSize: 17)),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: duzelt
+            ? [
+                TextButton(
+                  onPressed: () => Navigator.of(c).pop(true),
+                  child: const Text('Düzelt', style: TextStyle(fontSize: 17)),
+                ),
+              ]
+            : null,
       ),
     );
-    await Future<void>.delayed(Duration(milliseconds: hata ? 4500 : 2200));
+    final sure = Duration(milliseconds: hata ? 4500 : (duzelt ? 3500 : 2200));
+    return await Future.any<bool?>([
+          secim,
+          Future<bool?>.delayed(sure, () => null),
+        ]) ??
+        false;
   }
 
   // Ana ekran widget'ından: dinle, anladıysa kur, kapanıp ana ekrana dön
@@ -2304,13 +2466,17 @@ class _AnaSayfaState extends State<AnaSayfa>
           return;
         }
         final n = await _notEkle(trBuyuk(notTemizle(gs.first.ham)));
-        await _onay('Nota eklendi', n.text);
+        if (await _onay('Nota eklendi', n.text, duzelt: true)) {
+          await _notDialog(mevcut: n);
+        }
         return;
       }
       if (gs.first.niyet == 0 && !gs.first.saatVar) {
         // Sadece gün söylendi, "hatırlat/alarm" denmedi: not olarak sakla
         final n = await _notEkle(trBuyuk(notTemizle(gs.first.ham)));
-        await _onay('Nota eklendi', n.text);
+        if (await _onay('Nota eklendi', n.text, duzelt: true)) {
+          await _notDialog(mevcut: n);
+        }
         return;
       }
       if (p.title.trim().isEmpty || z.isBefore(simdi) || !gs.first.saatVar) {
@@ -2321,9 +2487,13 @@ class _AnaSayfaState extends State<AnaSayfa>
       final erken = z.difference(simdi) >= const Duration(hours: 36);
       final h = await _taslagiKaydet(Taslak(p.title.trim(), z, erken), null,
           sessiz: true);
-      await _onay(h.title,
+      final duzeltsin = await _onay(h.title,
           _sonHata ?? 'Kuruldu: ${zamanYazisi(h.when, DateTime.now())}',
-          hata: _sonHata != null);
+          hata: _sonHata != null,
+          duzelt: true);
+      if (duzeltsin) {
+        await _duzenle(baslik: h.title, zaman: h.when, mevcut: h);
+      }
     } finally {
       _hizliAcik = false;
       await SystemNavigator.pop();
@@ -3520,7 +3690,10 @@ class _SesPenceresiState extends State<SesPenceresi> {
   String _biriken = '';
   String _gecici = '';
   String _mesaj = 'Hazırlanıyor…';
-  String? _loc;
+  // Paket, telefonun diliyle birebir aynı dil kodunu tanıyıcıya iletmiyor; o
+  // zaman Google'ın kendi ses dili (başka dil olabilir) kullanılıyor. Küçük
+  // harfli yazım Türkçenin açıkça istenmesini sağlar.
+  String? _loc = 'tr_tr';
   double _seviye = 0;
   bool _kapandi = false;
   bool _hata = false;
@@ -3529,6 +3702,15 @@ class _SesPenceresiState extends State<SesPenceresi> {
   bool _dinliyor = false; // bu oturum için "listening" geldi mi
   String _oturumBasi = ''; // oturum başlarken birikmiş metin
   String _sonOturum = ''; // biten son oturumun metni
+  bool _kesinGeldi = true; // bu oturumun kesin (düzeltilmiş) metni geldi mi
+  bool _bitiriliyor = false;
+  bool _duzenliyor = false;
+  bool _dilDenendi = false;
+  String _duzeltmeOncesi = '';
+  String _secenekBasi = '';
+  List<String> _secenekler = [];
+  final TextEditingController _c = TextEditingController();
+  KonusmaSozlugu _soz = KonusmaSozlugu.metinlerden(const [], {});
 
   @override
   void initState() {
@@ -3542,6 +3724,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
     try {
       _sp.cancel();
     } catch (_) {}
+    _c.dispose();
     super.dispose();
   }
 
@@ -3551,20 +3734,103 @@ class _SesPenceresiState extends State<SesPenceresi> {
     return '$a $b';
   }
 
+  // "Bitti": telefon konuşmanın düzeltilmiş son halini birazdan verir.
+  // Ham taslağı kaydetmemek için en çok 2 saniye bekle.
   void _bitir() {
+    if (_kapandi || _bitiriliyor) return;
+    if (_duzenliyor) {
+      _duzeltmeyiKaydet();
+      return;
+    }
+    if (_kesinGeldi || !_oturumKelime) {
+      _kapat();
+      return;
+    }
+    setState(() {
+      _bitiriliyor = true;
+      _mesaj = 'Toparlıyorum…';
+    });
+    try {
+      _sp.stop();
+    } catch (_) {}
+    Future<void>.delayed(const Duration(seconds: 2), _kapat);
+  }
+
+  void _kapat() {
     if (_kapandi) return;
     _kapandi = true;
     try {
       _sp.stop();
     } catch (_) {}
-    final son = _birles(_biriken, _gecici).trim();
-    if (mounted) Navigator.of(context).pop(son.isEmpty ? _metin.trim() : son);
+    final son = _metin.trim();
+    if (mounted) Navigator.of(context).pop(_soz.uygula(son));
+  }
+
+  void _duzeltmeyeBasla() {
+    if (_kapandi || _bitiriliyor || _duzenliyor || _metin.trim().isEmpty) return;
+    try {
+      _sp.cancel();
+    } catch (_) {}
+    _duzeltmeOncesi = _metin.trim();
+    _c.text = _duzeltmeOncesi;
+    _c.selection = TextSelection.collapsed(offset: _c.text.length);
+    setState(() {
+      _duzenliyor = true;
+      _hata = false;
+      _seviye = 0;
+      _secenekler = [];
+      _mesaj = 'Yanlış yeri düzelt, sonra Kaydet';
+    });
+  }
+
+  void _duzeltmeyiKaydet() {
+    final yeni = _c.text.trim();
+    if (yeni.isEmpty) return;
+    if (_soz.ogren(_duzeltmeOncesi, yeni)) _soz.kaydet();
+    _kapandi = true;
+    Navigator.of(context).pop(yeni);
+  }
+
+  // Kesin sonuçtaki adaylardan en uygununu al, diğerlerini seçenek göster
+  void _kesinIsle(SpeechRecognitionResult r) {
+    final adaylar = <String>[];
+    final gorulen = <String>{};
+    for (final a in r.alternates) {
+      final t = a.recognizedWords.trim();
+      if (t.isNotEmpty && gorulen.add(_kelimeler(t).join(' '))) adaylar.add(t);
+    }
+    if (adaylar.isEmpty) return;
+    final secilen = _soz.uygula(_soz.sec(adaylar, DateTime.now()));
+    _sonOturum = r.recognizedWords.trim();
+    _oturumKelime = true;
+    _kesinGeldi = true;
+    _gecici = '';
+    setState(() {
+      _secenekBasi = _oturumBasi;
+      _secenekler = adaylar.where((e) => e != secilen).take(3).toList();
+      _biriken = _birles(_oturumBasi, secilen);
+      _metin = _biriken;
+    });
+  }
+
+  void _secenekSec(String t) {
+    if (_kapandi || _bitiriliyor) return;
+    HapticFeedback.selectionClick();
+    final eski = _metin;
+    setState(() {
+      _biriken = _birles(_secenekBasi, t);
+      _oturumBasi = _biriken;
+      _metin = _biriken;
+      _secenekler = [];
+    });
+    if (_soz.ogren(eski, _metin)) _soz.kaydet();
   }
 
   void _basarisiz(String m) {
     if (!mounted || _kapandi) return;
-    if (_birles(_biriken, _gecici).trim().isNotEmpty) {
-      _bitir();
+    if (_duzenliyor) return;
+    if (_metin.trim().isNotEmpty) {
+      _kapat();
       return;
     }
     setState(() {
@@ -3577,6 +3843,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
   // Art arda sessiz bir oturum olursa (kullanıcı bitirdi) kaydı kapat.
   void _oturumBitti() {
     if (_kapandi || !mounted || _bitisIsleniyor) return;
+    if (_bitiriliyor || _duzenliyor) return;
     _bitisIsleniyor = true;
     if (_gecici.trim().isNotEmpty) {
       _sonOturum = _gecici.trim();
@@ -3590,27 +3857,29 @@ class _SesPenceresiState extends State<SesPenceresi> {
     }
     setState(() => _metin = _biriken);
     if (!_oturumKelime) {
-      _bitir();
+      _kapat();
       return;
     }
-    setState(() => _mesaj = 'Devam edebilirsin. Bitirince "Bitti"ye dokun.');
+    setState(() => _mesaj = 'Devam et ya da "Bitti"ye dokun. Yanlışsa yazıya dokun.');
     Future<void>.delayed(const Duration(milliseconds: 300), _dinle);
   }
 
   void _sonuc(SpeechRecognitionResult r) {
-    if (!mounted || _kapandi) return;
+    if (!mounted || _kapandi || _duzenliyor) return;
     final w = r.recognizedWords.trim();
     // Önceki oturumun sonucu yeni oturumda tekrar geldiyse yazma
-    if (!_dinliyor && w.isNotEmpty && w == _sonOturum) return;
+    if (!_dinliyor && _kesinGeldi && w.isNotEmpty && w == _sonOturum) return;
+    if (_bitiriliyor) {
+      if (r.finalResult) {
+        if (w.isNotEmpty) _kesinIsle(r);
+        _kapat();
+      }
+      return;
+    }
     if (_bitisIsleniyor) {
       // Oturum kapandıktan sonra gelen kesin sonuç: ekleme, yerine koy
       if (!r.finalResult || w.isEmpty) return;
-      _sonOturum = w;
-      _oturumKelime = true;
-      setState(() {
-        _biriken = _birles(_oturumBasi, w);
-        _metin = _biriken;
-      });
+      _kesinIsle(r);
       if (_hata) {
         _hata = false;
         _bitisIsleniyor = false;
@@ -3618,33 +3887,39 @@ class _SesPenceresiState extends State<SesPenceresi> {
       }
       return;
     }
-    if (w.isNotEmpty) _oturumKelime = true;
+    if (r.finalResult) {
+      if (w.isNotEmpty) _kesinIsle(r);
+      _oturumBitti();
+      return;
+    }
+    if (w.isEmpty) return;
+    _oturumKelime = true;
+    _kesinGeldi = false;
     setState(() {
+      _secenekler = [];
       _gecici = w;
       _metin = _birles(_oturumBasi, w);
     });
-    if (r.finalResult) {
-      _biriken = _birles(_oturumBasi, w);
-      _sonOturum = w;
-      _gecici = '';
-      setState(() => _metin = _biriken);
-      _oturumBitti();
-    }
   }
 
   Future<void> _dinle() async {
-    if (!mounted || _kapandi) return;
+    if (!mounted || _kapandi || _bitiriliyor || _duzenliyor) return;
     _bitisIsleniyor = false;
     _oturumKelime = false;
     _dinliyor = false;
+    _kesinGeldi = true;
     _oturumBasi = _biriken;
     try {
       await _sp.listen(
         onResult: _sonuc,
-        localeId: _loc,
-        listenFor: const Duration(minutes: 3),
-        pauseFor: const Duration(seconds: 10),
-        listenMode: stt.ListenMode.dictation,
+        listenOptions: stt.SpeechListenOptions(
+          localeId: _loc,
+          listenFor: const Duration(minutes: 3),
+          pauseFor: const Duration(seconds: 10),
+          listenMode: stt.ListenMode.dictation,
+          // Android 13+: kullanıcının kendi sözcüklerini tanımaya ipucu ver
+          contextualPhrases: _soz.ipucu,
+        ),
         onSoundLevelChange: (double v) {
           if (mounted && !_kapandi) setState(() => _seviye = v);
         },
@@ -3666,7 +3941,13 @@ class _SesPenceresiState extends State<SesPenceresi> {
       _mesaj = 'Hazırlanıyor…';
     });
     void durum(String s) {
-      if (s == 'listening') _dinliyor = true;
+      if (s == 'listening') {
+        _dinliyor = true;
+        // Mikrofon gerçekten açılınca söyle ki cümlenin başı kaybolmasın
+        if (mounted && !_kapandi && !_duzenliyor && _metin.isEmpty) {
+          setState(() => _mesaj = 'Dinliyorum… konuş');
+        }
+      }
       // Yeni oturum başlamadan gelen "bitti", önceki oturuma aittir
       if ((s == 'done' || s == 'notListening') && _dinliyor) _oturumBitti();
     }
@@ -3677,6 +3958,10 @@ class _SesPenceresiState extends State<SesPenceresi> {
         _basarisiz('İnternete ulaşamadım. Bağlantını kontrol edip tekrar dene.');
       } else if (m.contains('permission')) {
         _basarisiz('Mikrofon izni yok. Telefon ayarlarından izin ver.');
+      } else if (m.contains('language') && _loc != null && !_dilDenendi) {
+        _dilDenendi = true;
+        _loc = null;
+        Future<void>.delayed(const Duration(milliseconds: 300), _dinle);
       } else if (m.contains('language')) {
         _basarisiz('Telefonda Türkçe ses tanıma yüklü değil.');
       } else {
@@ -3684,6 +3969,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
       }
     }
 
+    _soz = await KonusmaSozlugu.yukle();
     bool ok = false;
     try {
       ok = await _sp.initialize(onStatus: durum, onError: hata);
@@ -3698,16 +3984,7 @@ class _SesPenceresiState extends State<SesPenceresi> {
           'Mikrofon izni verilmedi ya da ses tanıma kapalı. Telefon ayarlarından izin ver.');
       return;
     }
-    try {
-      final l = await _sp.locales();
-      for (final x in l) {
-        if (x.localeId.toLowerCase().replaceAll('-', '_') == 'tr_tr') {
-          _loc = x.localeId;
-        }
-      }
-    } catch (_) {}
     if (!mounted || _kapandi) return;
-    setState(() => _mesaj = 'Dinliyorum… konuş');
     await _dinle();
   }
 
@@ -3716,12 +3993,13 @@ class _SesPenceresiState extends State<SesPenceresi> {
     final cs = Theme.of(context).colorScheme;
     final boy = 96.0 + max(0.0, min(10.0, _seviye)) * 6.0;
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+            24, 24, 24, 24 + MediaQuery.of(context).viewInsets.bottom),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
+            if (!_duzenliyor) SizedBox(
               height: 170,
               child: Center(
                 child: AnimatedContainer(
@@ -3752,12 +4030,54 @@ class _SesPenceresiState extends State<SesPenceresi> {
             const SizedBox(height: 12),
             ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 60),
-              child: Text(
-                _metin,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
-              ),
+              child: _duzenliyor
+                  ? TextField(
+                      controller: _c,
+                      autofocus: true,
+                      minLines: 1,
+                      maxLines: 5,
+                      textCapitalization: TextCapitalization.sentences,
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w600),
+                    )
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _duzeltmeyeBasla,
+                      child: Text(
+                        _metin,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 22, fontWeight: FontWeight.w600),
+                      ),
+                    ),
             ),
+            if (_secenekler.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text('Yoksa bunu mu dedin?',
+                  style: TextStyle(color: cs.outline, fontSize: 13)),
+              const SizedBox(height: 6),
+              for (final t in _secenekler)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Material(
+                    color: kYuzey2,
+                    borderRadius: BorderRadius.circular(16),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => _secenekSec(t),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                        child: Text(t,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
             const SizedBox(height: 16),
             Row(
               children: [
@@ -3779,7 +4099,9 @@ class _SesPenceresiState extends State<SesPenceresi> {
                             _basla();
                           }
                         : _bitir,
-                    child: Text(_hata ? 'Tekrar dene' : 'Bitti'),
+                    child: Text(_hata
+                        ? 'Tekrar dene'
+                        : (_duzenliyor ? 'Kaydet' : 'Bitti')),
                   ),
                 ),
               ],
